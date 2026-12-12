@@ -1,0 +1,30 @@
+[
+  {
+    "id": "bloodthirst",
+    "name": "Кровожадность",
+    "description": "Возвращает 20% нанесённого урона в HP.",
+    "kind": "LIFESTEAL",
+    "magnitude": 20
+  },
+  {
+    "id": "thick-hide",
+    "name": "Толстая шкура",
+    "description": "Запас HP больше на 20%.",
+    "kind": "MAX_HP",
+    "magnitude": 20
+  },
+  {
+    "id": "swift-step",
+    "name": "Скользящий шаг",
+    "description": "Скорость выше на 15% — значит, больше ходов.",
+    "kind": "SPEED",
+    "magnitude": 15
+  },
+  {
+    "id": "last-stand",
+    "name": "Последний рывок",
+    "description": "Ниже 40% HP урон растёт на 30%.",
+    "kind": "LOW_HP_DAMAGE",
+    "magnitude": 30
+  }
+]

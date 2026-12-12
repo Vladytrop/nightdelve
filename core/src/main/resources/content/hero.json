@@ -1,0 +1,11 @@
+{
+  "id": "delver",
+  "name": "Спускающийся",
+  "description": "Один против подземелья. Собери сборку до боя — дальше она работает сама.",
+  "element": "FIRE",
+  "maxHp": 120,
+  "attack": 24,
+  "defense": 12,
+  "speed": 100,
+  "basicAttackPower": 100
+}

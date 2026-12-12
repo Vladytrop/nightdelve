@@ -1,0 +1,90 @@
+[
+  {
+    "id": "ember-slash",
+    "name": "Пламенный росчерк",
+    "description": "Быстрый удар огнём. Основа любой огненной сборки.",
+    "element": "FIRE",
+    "cooldownTurns": 3,
+    "damagePercent": 135,
+    "hits": 1,
+    "healPercent": 0,
+    "status": null
+  },
+  {
+    "id": "cinder-brand",
+    "name": "Тлеющее клеймо",
+    "description": "Слабый удар, но оставляет сильное горение на три хода.",
+    "element": "FIRE",
+    "cooldownTurns": 4,
+    "damagePercent": 40,
+    "hits": 1,
+    "healPercent": 0,
+    "status": { "kind": "BURN", "turns": 3, "magnitude": 9 }
+  },
+  {
+    "id": "frost-lance",
+    "name": "Ледяное копьё",
+    "description": "Пробивает и сильно замедляет: цель действует заметно реже.",
+    "element": "WATER",
+    "cooldownTurns": 2,
+    "damagePercent": 110,
+    "hits": 1,
+    "healPercent": 0,
+    "status": { "kind": "SLOW", "turns": 2, "magnitude": 30 }
+  },
+  {
+    "id": "frost-ward",
+    "name": "Ледяной панцирь",
+    "description": "Щит, который поглощает часть урона. Не тратится впустую.",
+    "element": "WATER",
+    "cooldownTurns": 5,
+    "damagePercent": 0,
+    "hits": 1,
+    "healPercent": 0,
+    "status": { "kind": "SHIELD", "turns": 3, "magnitude": 40 }
+  },
+  {
+    "id": "gale-cut",
+    "name": "Ветряной разрез",
+    "description": "Короткий кулдаун, скромный урон. Заполняет паузы.",
+    "element": "WIND",
+    "cooldownTurns": 1,
+    "damagePercent": 70,
+    "hits": 1,
+    "healPercent": 0,
+    "status": null
+  },
+  {
+    "id": "gale-flurry",
+    "name": "Шквал",
+    "description": "Три удара подряд. Каждый считается отдельно.",
+    "element": "WIND",
+    "cooldownTurns": 5,
+    "damagePercent": 45,
+    "hits": 3,
+    "healPercent": 0,
+    "status": null
+  },
+  {
+    "id": "living-water",
+    "name": "Живая влага",
+    "description": "Лечение на четверть запаса HP.",
+    "element": "WATER",
+    "cooldownTurns": 5,
+    "damagePercent": 0,
+    "hits": 1,
+    "healPercent": 25,
+    "status": null
+  },
+  {
+    "id": "bone-break",
+    "name": "Костолом",
+    "description": "Самый тяжёлый удар, но редкий.",
+    "element": "WIND",
+    "cooldownTurns": 5,
+    "damagePercent": 150,
+    "hits": 1,
+    "healPercent": 0,
+    "status": null
+  }
+]

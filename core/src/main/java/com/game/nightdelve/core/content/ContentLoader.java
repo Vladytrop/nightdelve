@@ -1,0 +1,64 @@
+package com.game.nightdelve.core.content;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.type.CollectionType;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.List;
+
+/**
+ * Загрузка контента из classpath ({@code content/*.json}).
+ *
+ * <p>Любая ошибка данных превращается в исключение до начала боя: игра не должна
+ * узнать о битом JSON на середине первого хода.
+ */
+public final class ContentLoader {
+
+    private static final String ROOT = "content/";
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public ContentLibrary load() {
+        return load(ContentLoader.class.getClassLoader());
+    }
+
+    public ContentLibrary load(ClassLoader classLoader) {
+        HeroProfile hero = readOne(classLoader, "hero.json", HeroProfile.class);
+        List<Technique> techniques = readList(classLoader, "techniques.json", Technique.class);
+        List<Charm> charms = readList(classLoader, "charms.json", Charm.class);
+        List<EnemyTemplate> enemies = readList(classLoader, "enemies.json", EnemyTemplate.class);
+
+        try {
+            return new ContentLibrary(hero, techniques, charms, enemies);
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException("контент не сходится: " + e.getMessage(), e);
+        }
+    }
+
+    private <T> T readOne(ClassLoader classLoader, String file, Class<T> type) {
+        try (InputStream in = open(classLoader, file)) {
+            return mapper.readValue(in, type);
+        } catch (IOException e) {
+            throw new UncheckedIOException("не удалось прочитать " + file, e);
+        }
+    }
+
+    private <T> List<T> readList(ClassLoader classLoader, String file, Class<T> type) {
+        CollectionType listType = mapper.getTypeFactory().constructCollectionType(List.class, type);
+        try (InputStream in = open(classLoader, file)) {
+            return mapper.readValue(in, listType);
+        } catch (IOException e) {
+            throw new UncheckedIOException("не удалось прочитать " + file, e);
+        }
+    }
+
+    private InputStream open(ClassLoader classLoader, String file) throws IOException {
+        InputStream in = classLoader.getResourceAsStream(ROOT + file);
+        if (in == null) {
+            throw new IOException("нет ресурса " + ROOT + file);
+        }
+        return in;
+    }
+}

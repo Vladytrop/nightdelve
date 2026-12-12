@@ -1,0 +1,50 @@
+package com.game.nightdelve.core.combat;
+
+import com.game.nightdelve.core.content.StatusKind;
+import com.game.nightdelve.core.element.Element;
+
+/**
+ * Событие боя. Лента событий — единственный источник правды для UI и разбора:
+ * всё, что видит игрок, выводится отсюда.
+ */
+public sealed interface CombatEvent
+        permits CombatEvent.TurnBegan, CombatEvent.TechniqueUsed, CombatEvent.DamageDealt,
+        CombatEvent.Healed, CombatEvent.StatusApplied, CombatEvent.BurnTicked,
+        CombatEvent.ShieldAbsorbed, CombatEvent.UnitDefeated, CombatEvent.BattleEnded {
+
+    /** Начало хода юнита. {@code action} — сквозной номер действия в бою. */
+    record TurnBegan(int action, String actorId, String actorName) implements CombatEvent {
+    }
+
+    /** Использована техника. {@code fallback} — это базовая атака вместо техники. */
+    record TechniqueUsed(String actorId, String techniqueId, String techniqueName,
+                         Element element, boolean fallback) implements CombatEvent {
+    }
+
+    /** Нанесён урон одним ударом. */
+    record DamageDealt(String sourceId, String targetId, String techniqueId,
+                       int amount, int elementMultiplierPercent,
+                       int targetHpAfter, int targetMaxHp) implements CombatEvent {
+    }
+
+    /** Лечение. {@code hpAfter} и {@code maxHp} нужны, чтобы увидеть перелечивание. */
+    record Healed(String actorId, int amount, int hpAfter, int maxHp) implements CombatEvent {
+    }
+
+    record StatusApplied(String targetId, StatusKind kind, int turns, int magnitude)
+            implements CombatEvent {
+    }
+
+    /** Горение сработало в начале хода цели. */
+    record BurnTicked(String targetId, int amount, int hpAfter) implements CombatEvent {
+    }
+
+    record ShieldAbsorbed(String targetId, int absorbed) implements CombatEvent {
+    }
+
+    record UnitDefeated(String unitId, String name) implements CombatEvent {
+    }
+
+    record BattleEnded(Outcome outcome, int actions) implements CombatEvent {
+    }
+}

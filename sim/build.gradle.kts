@@ -15,6 +15,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 application {
     mainClass = "com.game.nightdelve.sim.SimMain"
+    applicationDefaultJvmArgs = listOf("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8")
 }
 
 dependencies {
