@@ -29,13 +29,18 @@ internal class GlArena {
     var frame by mutableStateOf<ImageBitmap?>(null)
         private set
 
-    /** Причина, по которой 3D не работает. Пишется в лог один раз. */
-    var error: String? = null
+    /** Причина, по которой 3D не работает. Состояние, чтобы экран её показал. */
+    var error by mutableStateOf<String?>(null)
         private set
 
     private val pending = AtomicReference<FrameData?>(null)
     private var scene: GlScene? = null
     private var attempted = false
+
+    // Размер приходит от layout раньше, чем поднимается GL: если потерять его,
+    // рендер навсегда останется с нулевым кадром. Поэтому запоминаем.
+    private var pendingWidth = 0
+    private var pendingHeight = 0
 
     /** Поднимает рендер. Возвращает `true`, если кадр придёт. */
     fun start(): Boolean {
@@ -53,7 +58,10 @@ internal class GlArena {
                 // росла бы быстрее, чем Compose успевает рисовать.
                 pending.set(FrameData(pixels, width, height, clock))
             },
-            onFailure = { message -> error = message },
+            onFailure = { message ->
+                error = message
+                println("3D-рендер остановился: $message")
+            },
         )
         val failure = created.start()
         if (failure != null) {
@@ -62,6 +70,10 @@ internal class GlArena {
             return false
         }
         scene = created
+        // Размер, пришедший до готовности GL, применяется сразу после старта.
+        if (pendingWidth > 0 && pendingHeight > 0) {
+            created.resize(pendingWidth, pendingHeight)
+        }
         return true
     }
 
@@ -86,6 +98,9 @@ internal class GlArena {
     }
 
     fun resize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        pendingWidth = width
+        pendingHeight = height
         scene?.resize(width, height)
     }
 

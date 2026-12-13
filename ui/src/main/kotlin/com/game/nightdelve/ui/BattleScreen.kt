@@ -54,6 +54,9 @@ internal fun BattleScreen(
     var actorId by remember(result) { mutableStateOf<String?>(null) }
     var actorAt by remember(result) { mutableStateOf(0L) }
     var prevIndex by remember(result) { mutableStateOf(0) }
+    // Момент гибели по часам арены: от него считается клип падения.
+    var heroDeadAt by remember(result) { mutableStateOf(0L) }
+    var enemyDeadAt by remember(result) { mutableStateOf(0L) }
 
     val hero = remember(result) { result.finalState().hero().orElseThrow() }
     val enemy = remember(result) { result.finalState().opponentOf(hero.id()).orElseThrow() }
@@ -111,16 +114,30 @@ internal fun BattleScreen(
                     fxKey += 1
                     fx += HealFx(now, event.actorId(), fxKey, event.amount())
                 }
+                // Гибель фиксируем по часам арены: клип падения должен начаться
+                // в этот момент, а не «когда-нибудь потом».
+                is CombatEvent.UnitDefeated -> if (event.unitId() == hero.id()) {
+                    heroDeadAt = now
+                } else {
+                    enemyDeadAt = now
+                }
                 else -> Unit
             }
         } else if (index > prevIndex + 1) {
-            // Пропуск: эффекты не плодим, просто гасим рывок.
+            // Пропуск: эффекты не плодим, просто гасим рывок. Мёртвых всё равно
+            // помечаем, иначе после «Пропустить» фигура стоит как живая.
             actorId = null
+            if ((frame.hp[hero.id()] ?: 1) <= 0 && heroDeadAt == 0L) heroDeadAt = now
+            if ((frame.hp[enemy.id()] ?: 1) <= 0 && enemyDeadAt == 0L) enemyDeadAt = now
         }
         prevIndex = index
 
         if (index >= events.size) {
-            delay(600)
+            // Падение длится 900 мс на 1×, а прежние 600 мс обрывали клип на
+            // середине: труп уходил с экрана не осев. Держим арену, пока клип
+            // не доиграет, и добавляем секунду, чтобы падение было видно и на 4×.
+            val fall = 900L / speed.coerceAtLeast(1)
+            delay(fall + 1_200L)
             onDone()
         }
     }
@@ -183,6 +200,9 @@ internal fun BattleScreen(
             outcome = if (frame.finished) result.outcome() else null,
             heroDead = (frame.hp[hero.id()] ?: 1) <= 0,
             enemyDead = (frame.hp[enemy.id()] ?: 1) <= 0,
+            heroDeadAt = heroDeadAt,
+            enemyDeadAt = enemyDeadAt,
+            speed = speed,
             gl = gl,
         )
 

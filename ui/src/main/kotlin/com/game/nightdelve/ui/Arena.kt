@@ -96,6 +96,9 @@ internal fun BattleArena(
     outcome: Outcome?,
     heroDead: Boolean,
     enemyDead: Boolean,
+    heroDeadAt: Long = 0L,
+    enemyDeadAt: Long = 0L,
+    speed: Int = 1,
     gl: GlArena? = null,
 ) {
     val frame3d = gl?.frame
@@ -106,28 +109,38 @@ internal fun BattleArena(
         gl?.start()
     }
 
+    // Состояние сцены собирается в композиции, а не в SideEffect: чтение часов
+    // и эффектов внутри эффекта не подписывает композицию на их изменение, и
+    // запрос кадра уходил бы только при сторонней перерисовке.
+    val sceneState = if (gl == null) {
+        null
+    } else {
+        SceneState(
+            clock = clock,
+            enemyId = enemyId,
+            heroRim = Palette.steel.toArgb(),
+            enemyRim = elementColor(enemyElement).toArgb(),
+            heroAccent = elementColor(heroElement).toArgb(),
+            enemyAccent = elementColor(enemyElement).toArgb(),
+            heroMass = heroMass().toArgb(),
+            enemyMass = elementMass(enemyElement).toArgb(),
+            heroAttackAt = if (actorId == heroId) actorAt else 0L,
+            enemyAttackAt = if (actorId == enemyId) actorAt else 0L,
+            heroDead = heroDead,
+            enemyDead = enemyDead,
+            heroFlash = flashAlpha(fx, heroId, clock),
+            enemyFlash = flashAlpha(fx, enemyId, clock),
+            speed = speed,
+            heroDeadAt = heroDeadAt,
+            enemyDeadAt = enemyDeadAt,
+        )
+    }
+
     // Запрос кадра и публикация идут каждый кадр Compose, а не только когда
     // кадр уже есть: иначе получается блокировка «нет кадра — нет запроса».
     SideEffect {
-        if (gl != null && gl.error == null) {
-            gl.request(
-                SceneState(
-                    clock = clock,
-                    enemyId = enemyId,
-                    heroRim = Palette.steel.toArgb(),
-                    enemyRim = elementColor(enemyElement).toArgb(),
-                    heroAccent = elementColor(heroElement).toArgb(),
-                    enemyAccent = elementColor(enemyElement).toArgb(),
-                    heroMass = heroMass().toArgb(),
-                    enemyMass = elementMass(enemyElement).toArgb(),
-                    heroAttackAt = if (actorId == heroId) actorAt else 0L,
-                    enemyAttackAt = if (actorId == enemyId) actorAt else 0L,
-                    heroDead = heroDead,
-                    enemyDead = enemyDead,
-                    heroFlash = flashAlpha(fx, heroId, clock),
-                    enemyFlash = flashAlpha(fx, enemyId, clock),
-                ),
-            )
+        if (gl != null && sceneState != null) {
+            gl.request(sceneState)
             gl.publish()
         }
     }
@@ -135,6 +148,10 @@ internal fun BattleArena(
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
+            // Размер снимается с самой арены, а не с картинки 3D: картинка
+            // создаётся только после первого кадра, и размер от неё приходил бы
+            // никогда — рендер ждал бы размера, а размер ждал бы кадра.
+            .onSizeChanged { gl?.resize(it.width, it.height) }
             .background(
                 Brush.verticalGradient(
                     0f to Palette.background,
@@ -150,9 +167,7 @@ internal fun BattleArena(
                 bitmap = frame3d,
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { gl.resize(it.width, it.height) },
+                modifier = Modifier.fillMaxSize(),
             )
         }
 

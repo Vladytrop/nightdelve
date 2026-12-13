@@ -101,4 +101,91 @@ class ClipsTest {
 
         assertThat(distance(alive, dead)).isGreaterThan(0.1f)
     }
+
+    @Test
+    fun `на 4х клип удара сжимается вчетверо`() {
+        assertThat(AttackTiming.totalMs(1)).isEqualTo(420L)
+        assertThat(AttackTiming.totalMs(2)).isEqualTo(210L)
+        assertThat(AttackTiming.totalMs(4)).isEqualTo(105L)
+    }
+
+    @Test
+    fun `порядок фаз на 4х сохраняется`() {
+        val hero = Figures3d.hero()
+        val start = 50_000L
+
+        // Одна и та же доля клипа на 1× и на 4× должна давать ту же позу:
+        // скорость меняет длительность, а не устройство удара. Доли берутся
+        // такими, чтобы длительность делилась на 4 без остатка, — иначе
+        // сравнение ловит округление, а не смысл.
+        for (fraction in listOf(0.2f, 0.4f, 0.6f, 0.8f)) {
+            val slow = poseFor(
+                hero,
+                start + (AttackTiming.TOTAL_MS * fraction).toLong(),
+                start,
+                dead = false,
+                speed = 1,
+            )
+            val fast = poseFor(
+                hero,
+                start + (AttackTiming.totalMs(4) * fraction).toLong(),
+                start,
+                dead = false,
+                speed = 4,
+            )
+            assertThat(distance(slow, fast)).isLessThan(0.02f)
+        }
+    }
+
+    @Test
+    fun `hit-stop на 4х не суммируется`() {
+        val start = 60_000L
+        val contact = start + AttackTiming.hitAtMs(4)
+
+        // Всё окно остановки поза стоит на контакте, сколько бы кадров в него
+        // ни попало: окно задано от начала удара, а не копится.
+        val stop = AttackTiming.hitStopMs(4)
+        for (offset in listOf(0L, stop / 3, stop - 1)) {
+            assertThat(AttackTiming.poseClock(contact + offset, start, 4)).isEqualTo(contact)
+        }
+        // Сразу после окна движение возвращается — иначе сцена «залипает».
+        assertThat(AttackTiming.poseClock(contact + stop + 1, start, 4))
+            .isEqualTo(contact + stop + 1)
+    }
+
+    @Test
+    fun `падение начинается с текущей позы, а не со стойки`() {
+        val hero = Figures3d.hero()
+        val start = 70_000L
+        val diedAt = start + 90L // гибель в замахе
+
+        val aliveInWindup = poseFor(hero, diedAt, start, dead = false)
+        val justDied = poseFor(hero, diedAt, start, dead = true, speed = 1, deadAt = diedAt)
+
+        // В первый момент смерти поза та же, что была в бою: переход плавный.
+        assertThat(distance(aliveInWindup, justDied)).isZero()
+        assertThat(deathFall(diedAt, diedAt, 1)).isZero()
+    }
+
+    @Test
+    fun `падение идёт до конца и остаётся там`() {
+        val start = 80_000L
+        val falling = deathFall(start + 200L, start, 1)
+        val fallen = deathFall(start + 2_000L, start, 1)
+
+        assertThat(falling).isBetween(0.01f, 0.99f)
+        assertThat(fallen).isEqualTo(1f)
+    }
+
+    @Test
+    fun `мёртвая фигура не дышит после гибели`() {
+        val hero = Figures3d.hero()
+        val diedAt = 90_000L
+
+        // Спустя секунды после падения поза та же: фигура замерла, а не живёт.
+        val a = poseFor(hero, diedAt + 3_000L, 0L, dead = true, deadAt = diedAt)
+        val b = poseFor(hero, diedAt + 9_000L, 0L, dead = true, deadAt = diedAt)
+
+        assertThat(distance(a, b)).isZero()
+    }
 }

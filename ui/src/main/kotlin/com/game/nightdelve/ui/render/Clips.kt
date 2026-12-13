@@ -22,46 +22,81 @@ internal object AttackTiming {
     /** Момент контакта: по нему арена делает остановку кадра. */
     const val HIT_AT_MS = WINDUP_MS + STRIKE_MS
 
-    fun phase(clock: Long, attackAt: Long): Float {
+    /**
+     * Множитель длительности для скорости боя: на 4× клип сжимается вчетверо,
+     * иначе удар не успевает закончиться до следующего события ленты. Порядок
+     * фаз при этом не меняется — меняется только их длительность.
+     */
+    fun scale(speed: Int): Float = 1f / speed.coerceIn(1, 4)
+
+    /** Длительность клипа на этой скорости: от неё считается остановка кадра. */
+    fun totalMs(speed: Int): Long = (TOTAL_MS * scale(speed)).toLong()
+
+    /** Момент контакта на этой скорости. */
+    fun hitAtMs(speed: Int): Long = (HIT_AT_MS * scale(speed)).toLong()
+
+    fun phase(clock: Long, attackAt: Long, speed: Int = 1): Float {
         if (attackAt <= 0L) return 0f
-        return ((clock - attackAt) / TOTAL_MS).coerceIn(0f, 1f)
+        val total = (TOTAL_MS * scale(speed)).coerceAtLeast(1f)
+        return ((clock - attackAt) / total).coerceIn(0f, 1f)
     }
 
     /**
      * Остановка кадра на контакте: поза не двигается [HIT_STOP_MS], поэтому
      * удар «отпечатывается». Часы арены при этом идут — стоит только поза,
      * лента событий и ход боя не ждут.
+     *
+     * <p>Остановка одна на удар: окно задаётся от [attackAt], а не копится
+     * от кадра к кадру, поэтому на 4× она не суммируется и не «залипает».
      */
     const val HIT_STOP_MS = 60L
 
-    fun poseClock(clock: Long, attackAt: Long): Long {
+    /** Сколько стоит остановка на этой скорости: тот же множитель, что у клипа. */
+    fun hitStopMs(speed: Int): Long = (HIT_STOP_MS * scale(speed)).toLong().coerceAtLeast(1L)
+
+    fun poseClock(clock: Long, attackAt: Long, speed: Int = 1): Long {
         if (attackAt <= 0L) return clock
-        val contact = attackAt + HIT_AT_MS.toLong()
-        return if (clock in contact..(contact + HIT_STOP_MS)) contact else clock
+        val contact = attackAt + hitAtMs(speed)
+        return if (clock in contact..(contact + hitStopMs(speed))) contact else clock
     }
 }
 
 /** Плавное торможение: выпад должен долетать, а не ползти равномерно. */
 private fun easeOut(t: Float): Float = 1f - (1f - t) * (1f - t)
 
+/**
+ * Поза фигуры на момент [clock].
+ *
+ * <p>[speed] сжимает клип удара пропорционально скорости боя: на 4× события
+ * ленты идут вчетверо чаще, и клип той же длины не успевал бы закончиться.
+ *
+ * <p>[deadAt] — момент гибели по часам арены. Пока его нет (в начале боя или
+ * когда фигура показана уже мёртвой), берётся полностью осевшая поза: смерть
+ * не «оживает» при каждом перерисовывании.
+ */
 internal fun poseFor(
     mannequin: Mannequin,
     clock: Long,
     attackAt: Long,
     dead: Boolean,
+    speed: Int = 1,
+    deadAt: Long = 0L,
 ): Array<Quaternionf> {
+    // Мёртвая фигура замирает на моменте гибели: дыхание, шаг лап и доворот
+    // корпуса останавливаются, дальше работает только клип падения.
+    val frozen = if (dead && deadAt > 0L) deadAt else clock
     val pose = Array(mannequin.skeleton.poseSize()) { Quaternionf() }
-    val phase = AttackTiming.phase(clock, attackAt)
-    val breath = sin(clock / 720.0).toFloat()
+    val phase = AttackTiming.phase(frozen, attackAt, speed)
+    val breath = sin(frozen / 720.0).toFloat()
 
     when (mannequin.kind) {
         FigureKind.HERO -> heroPose(pose, breath, phase, attackAt > 0L)
-        FigureKind.CRAWLER -> crawlerPose(pose, clock, breath, phase, attackAt > 0L)
+        FigureKind.CRAWLER -> crawlerPose(pose, frozen, breath, phase, attackAt > 0L)
         FigureKind.WARDEN -> wardenPose(pose, breath, phase, attackAt > 0L)
-        FigureKind.WISP -> wispPose(pose, clock, breath, phase, attackAt > 0L)
+        FigureKind.WISP -> wispPose(pose, frozen, breath, phase, attackAt > 0L)
     }
 
-    if (dead) deathPose(pose)
+    if (dead) deathPose(pose, clock, deadAt, speed)
     return pose
 }
 
@@ -216,14 +251,37 @@ private fun wispPose(
 }
 
 /**
- * Смерть: заваливание корпуса и опускание головы. Пока это статичная поза —
- * плавный переход и падение придут вместе с клипами (T101), когда у арены
- * появится время смерти.
+ * Прогресс падения от 0 до 1: им пользуются и клип позы (просадка корпуса,
+ * опускание головы), и рендер (наклон всей фигуры вокруг ступней).
+ *
+ * <p>Наклон вокруг ступней, а не бёдер — иначе фигура поворачивается в воздухе
+ * и читается как подброшенная, а не упавшая.
+ *
+ * <p>`deadAt == 0` означает «фигура уже мертва»: сразу конечная поза, чтобы
+ * труп не дёргался на каждом кадре.
  */
-private fun deathPose(pose: Array<Quaternionf>) {
-    pose[0] = Quaternionf(pose[0]).mul(euler(z = 0.55f))
-    if (pose.size > 1) pose[1] = Quaternionf(pose[1]).mul(euler(z = 0.35f))
-    if (pose.size > 2) pose[2] = Quaternionf(pose[2]).mul(euler(x = 0.30f))
+internal fun deathFall(clock: Long, deadAt: Long, speed: Int): Float {
+    val full = DEATH_MS * AttackTiming.scale(speed)
+    val elapsed = if (deadAt > 0L) (clock - deadAt).coerceAtLeast(0L) else full.toLong()
+    return easeOut((elapsed / full).coerceIn(0f, 1f))
 }
+
+/**
+ * Смерть: оседание корпуса и опускание головы поверх текущей позы.
+ *
+ * <p>Работает поверх позы, поэтому гибель посреди выпада начинается с выпада,
+ * а не прыгает в стойку. Сам наклон фигуры делает рендер: там известен рост и
+ * точка опоры.
+ */
+private fun deathPose(pose: Array<Quaternionf>, clock: Long, deadAt: Long, speed: Int) {
+    val t = deathFall(clock, deadAt, speed)
+
+    if (pose.isNotEmpty()) pose[0] = Quaternionf(pose[0]).mul(euler(x = -0.18f * t))
+    if (pose.size > 1) pose[1] = Quaternionf(pose[1]).mul(euler(x = 0.26f * t))
+    if (pose.size > 2) pose[2] = Quaternionf(pose[2]).mul(euler(x = 0.55f * t))
+}
+
+/** Сколько длится падение на 1×. На 4× делится вместе с клипом удара. */
+private const val DEATH_MS = 900f
 
 private fun lerp(from: Float, to: Float, t: Float): Float = from + (to - from) * t

@@ -127,8 +127,15 @@ internal data class SceneState(
     val enemyDead: Boolean = false,
     val heroFlash: Float = 0f,
     val enemyFlash: Float = 0f,
+    /** Скорость боя 1–4: клип удара делится, hit-stop не суммируется. */
+    val speed: Int = 1,
+    /** Момент гибели по часам арены; `0` — ещё жив или уже осел. */
+    val heroDeadAt: Long = 0L,
+    val enemyDeadAt: Long = 0L,
     /** Полоса фаз удара вместо боя: инструмент проверки (T108). */
     val poseStrip: Boolean = false,
+    /** Полоса фаз падения вместо боя: инструмент проверки смерти (T101). */
+    val deathStrip: Boolean = false,
 ) {
     /** Состояние без удара: стойка. Нужно экранам и тестам, а не бою. */
     companion object
@@ -317,8 +324,13 @@ private class Renderer {
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
 
         val aspect = width.toFloat() / height.toFloat()
-        // Полоса фаз шире боя: камера отходит, иначе крайние фигуры за кадром.
-        val viewProj = camera(aspect, if (state.poseStrip) 2.6f else 1f)
+        // Полосы шире боя: камера отходит, иначе крайние фигуры за кадром.
+        val zoom = when {
+            state.poseStrip -> 2.6f
+            state.deathStrip -> 2.1f
+            else -> 1f
+        }
+        val viewProj = camera(aspect, zoom)
 
         // Задник: градиент комнаты, поверх него — пол и фигуры.
         glDisable(GL_DEPTH_TEST)
@@ -335,37 +347,46 @@ private class Renderer {
             drawPoseStrip(state, viewProj)
             return readPixels(width, height)
         }
+        if (state.deathStrip) {
+            drawDeathStrip(state, viewProj)
+            return readPixels(width, height)
+        }
 
         val hero = Figures3d.hero()
         val enemy = Figures3d.enemy(state.enemyId)
 
         // Контактная тень: без неё фигура висит над полом — самый заметный
         // признак «наклейки», даже когда тело объёмное.
-        drawContactShadow(viewProj, Vector3f(-HERO_X, 0f, 0f), 0.95f, 0.55f, 0.60f)
+        drawContactShadow(viewProj, Vector3f(HERO_X, 0f, 0f), 0.95f, 0.55f, 0.60f)
         drawContactShadow(viewProj, Vector3f(ENEMY_X, 0f, 0f), 1.15f, 0.65f, 0.66f)
 
         drawFigure(
             hero, state, viewProj,
-            base = Vector3f(-HERO_X, 0f, 0f),
+            base = Vector3f(HERO_X, 0f, 0f),
             facing = 0f,
             rim = Palette3d.fromArgb(state.heroRim),
             mass = Palette3d.fromArgb(state.heroMass),
             accent = Palette3d.fromArgb(state.heroAccent),
             attackAt = state.heroAttackAt,
             dead = state.heroDead,
+            deadAt = state.heroDeadAt,
             flash = state.heroFlash,
+            speed = state.speed,
         )
         drawFigure(
             enemy, state, viewProj,
             base = Vector3f(ENEMY_X, 0f, 0f),
-            // Враг смотрит на героя: авторская поза разворачивается на 180°.
-            facing = Math.PI.toFloat(),
+            // Фигуры стоят по сторонам, как в 2D-арене, и смотрят в камеру:
+            // разворот на 180° уводил голову ползуна от героя.
+            facing = 0f,
             rim = Palette3d.fromArgb(state.enemyRim),
             mass = Palette3d.fromArgb(state.enemyMass),
             accent = Palette3d.fromArgb(state.enemyAccent),
             attackAt = state.enemyAttackAt,
             dead = state.enemyDead,
+            deadAt = state.enemyDeadAt,
             flash = state.enemyFlash,
+            speed = state.speed,
         )
 
         return readPixels(width, height)
@@ -397,6 +418,43 @@ private class Renderer {
                 dead = false,
                 flash = 0f,
             )
+        }
+    }
+
+    /**
+     * Полоса падения: одна фигура в пяти моментах смерти. Нужна по той же
+     * причине, что полоса удара: на экране труп живёт полсекунды, и проверить
+     * заваливание скриншотом из боя невозможно.
+     */
+    private fun drawDeathStrip(state: SceneState, viewProj: Matrix4f) {
+        // Доли от 0 до 1: гибель, середина падения и осевшая фигура.
+        val steps = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+        // Два ряда достаточно: герой и ползун. Страж и вихрь проверяются в бою,
+        // а четыре ряда в глубину сливаются — камера смотрит сверху.
+        val deaths = listOf(Figures3d.hero(), Figures3d.enemy(""))
+
+        val start = -2.6f
+        val step = 1.3f
+        deaths.forEachIndexed { row, mannequin ->
+            val z = (row - 0.5f) * 2.6f
+            steps.forEachIndexed { index, fraction ->
+                val diedAt = state.clock - (900f * fraction).toLong()
+                drawFigure(
+                    mannequin,
+                    state,
+                    viewProj,
+                    base = Vector3f(start + step * index, 0f, z),
+                    facing = 0f,
+                    rim = Palette3d.fromArgb(state.heroRim),
+                    mass = Palette3d.fromArgb(state.heroMass),
+                    accent = Palette3d.fromArgb(state.heroAccent),
+                    attackAt = 0L,
+                    dead = true,
+                    flash = 0f,
+                    deadAt = diedAt,
+                    speed = 1,
+                )
+            }
         }
     }
 
@@ -468,15 +526,24 @@ private class Renderer {
         attackAt: Long,
         dead: Boolean,
         flash: Float,
+        deadAt: Long = 0L,
+        speed: Int = 1,
     ) {
         val parts = figures[mannequin] ?: return
-        val pose = poseFor(mannequin, AttackTiming.poseClock(state.clock, attackAt), attackAt, dead)
+        val pose = poseFor(
+            mannequin,
+            AttackTiming.poseClock(state.clock, attackAt, speed),
+            attackAt,
+            dead,
+            speed,
+            deadAt,
+        )
         val bones = skeletonWorld(mannequin.skeleton, pose)
 
         // Масса поднимается к кромке: в 2D тело было темнее светлой комнаты,
         // а 3D-комната почти чёрная, и та же масса сливалась с фоном. Подъём
         // даёт объём, но кромка всё равно остаётся самым ярким элементом.
-        val bodyMass = Palette3d.mix(mass, rim, if (dead) 0.05f else 0.30f)
+        val bodyMass = Palette3d.mix(mass, rim, if (dead) 0.18f else 0.30f)
 
         lit.use()
         viewProj.get(matrix)
@@ -491,6 +558,17 @@ private class Renderer {
             val model = Matrix4f()
                 .translate(base)
                 .rotateY(facing)
+
+            // Падение: наклон всей фигуры вокруг ступней. Опорная точка —
+            // уровень пола, поэтому тело оседает, а не вращается в воздухе
+            // вокруг таза. Ось X наклоняет фигуру в глубину кадра: наклон
+            // вокруг Z валил бы её набок, поперёк арены.
+            if (dead) {
+                val tilt = -FALL_ANGLE * deathFall(state.clock, deadAt, speed)
+                if (tilt != 0f) model.rotate(tilt, 1f, 0f, 0f)
+            }
+
+            model
                 .mul(bones[part.bone])
                 .translate(part.offset)
                 .rotate(part.rest)
@@ -679,8 +757,14 @@ private class Renderer {
     companion object {
         private const val FOV_DEG = 30.0
         private const val FIGURE_HEIGHT = 2.0f
-        private const val HERO_X = -1.25f
-        private const val ENEMY_X = 1.25f
+        /**
+         * Стороны как в 2D-арене: герой слева, враг справа. Камера смотрит
+         * с отрицательного Z, поэтому левее на экране оказывается +X.
+         */
+        private const val HERO_X = 1.25f
+        private const val ENEMY_X = -1.25f
+        /** Насколько фигура заваливается к концу падения, радианы. */
+        private const val FALL_ANGLE = 1.35f
 
         private val LOOK_AT = Vector3f(0f, 0.95f, 0f)
         private val EYE = Vector3f()

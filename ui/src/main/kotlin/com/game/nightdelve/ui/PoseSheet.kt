@@ -35,6 +35,8 @@ import com.game.nightdelve.ui.render.SceneState
 internal fun PoseSheet() {
     val arena = remember { GlArena() }
     var clock by remember { mutableStateOf(0L) }
+    // Режим задаётся значением флага: `1` — фазы удара, `death` — фазы падения.
+    val deaths = remember { System.getenv("NIGHTDELVE_POSES") == "death" }
 
     LaunchedEffect(arena) {
         arena.start()
@@ -43,7 +45,22 @@ internal fun PoseSheet() {
         }
     }
 
-    val bitmapFrame = arena.frame
+    // Состояние сцены собирается в композиции, а не в SideEffect: чтение часов
+    // внутри эффекта не подписывает композицию на их изменение, и запрос кадра
+    // уходил бы ровно один раз.
+    val sceneState = SceneState(
+        clock = clock,
+        enemyId = "",
+        heroRim = Palette.steel.toArgb(),
+        enemyRim = elementColor(Element.FIRE).toArgb(),
+        heroAccent = elementColor(Element.WIND).toArgb(),
+        enemyAccent = elementColor(Element.FIRE).toArgb(),
+        heroMass = heroMass().toArgb(),
+        enemyMass = elementMass(Element.FIRE).toArgb(),
+        poseStrip = !deaths,
+        deathStrip = deaths,
+    )
+
     Box(
         Modifier
             .fillMaxSize()
@@ -57,26 +74,14 @@ internal fun PoseSheet() {
         // Запрос кадра — вне условия на готовый кадр: иначе получается
         // блокировка (кадра нет → запроса нет → кадра не будет).
         SideEffect {
-            arena.request(
-                SceneState(
-                    clock = clock,
-                    enemyId = "",
-                    heroRim = Palette.steel.toArgb(),
-                    enemyRim = elementColor(Element.FIRE).toArgb(),
-                    heroAccent = elementColor(Element.WIND).toArgb(),
-                    enemyAccent = elementColor(Element.FIRE).toArgb(),
-                    heroMass = heroMass().toArgb(),
-                    enemyMass = elementMass(Element.FIRE).toArgb(),
-                    poseStrip = true,
-                ),
-            )
+            arena.request(sceneState)
             arena.publish()
         }
 
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
-                contentDescription = "Фазы удара",
+                contentDescription = if (deaths) "Фазы падения" else "Фазы удара",
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize(),
             )
