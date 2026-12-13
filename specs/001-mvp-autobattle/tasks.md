@@ -12,15 +12,15 @@
 
 ## Phase 2: Модель боя (пакет `core/combat`)
 
-- [ ] T004 [P] `Element` с множителями 130/100/75 — `core/.../element/Element.java`
-- [ ] T005 [P] `Rng` (SplitMix64, неизменяемый) — `core/.../combat/Rng.java`
-- [ ] T006 `Effect` (sealed: Damage/Heal/Status) и `Technique` — `core/.../content/`
-- [ ] T007 `Charm`, `HeroProfile`, `EnemyTemplate` — `core/.../content/`
-- [ ] T008 `Combatant`, `ActiveStatus`, `Loadout` — `core/.../combat/`
-- [ ] T009 `CombatEvent` (sealed) и `Outcome` — `core/.../combat/`
-- [ ] T010 `CombatEngine`: накопитель действий, кулдауны, эффекты, лимит ходов —
+- [x] T004 [P] `Element` с множителями 130/100/75 — `core/.../element/Element.java`
+- [x] T005 [P] `Rng` (SplitMix64, неизменяемый) — `core/.../combat/Rng.java`
+- [x] T006 `Effect` (sealed: Damage/Heal/Status) и `Technique` — `core/.../content/`
+- [x] T007 `Charm`, `HeroProfile`, `EnemyTemplate` — `core/.../content/`
+- [x] T008 `Combatant`, `ActiveStatus`, `Loadout` — `core/.../combat/`
+- [x] T009 `CombatEvent` (sealed) и `Outcome` — `core/.../combat/`
+- [x] T010 `CombatEngine`: накопитель действий, кулдауны, эффекты, лимит ходов —
       `core/.../combat/CombatEngine.java`
-- [ ] T011 `BattleAnalysis`: урон по техникам, пустые кулдауны, стихийное попадание —
+- [x] T011 `BattleAnalysis`: урон по техникам, пустые кулдауны, стихийное попадание —
       `core/.../combat/BattleAnalysis.java`
 
 **Ворота**: `CombatEngineTest` — победа, поражение, лимит ходов, тай-брейк,
@@ -28,30 +28,30 @@
 
 ## Phase 3: Контент MVP (US1)
 
-- [ ] T012 JSON: 8 техник, 4 амулета, 3 врага, профиль героя —
+- [x] T012 JSON: 8 техник, 4 амулета, 3 врага, профиль героя —
       `core/src/main/resources/content/`
-- [ ] T013 `ContentLibrary` + `ContentLoader` + валидация —
+- [x] T013 `ContentLibrary` + `ContentLoader` + валидация —
       `core/.../content/ContentLoader.java`
-- [ ] T014 Тест валидации: неизвестная техника у врага, отрицательная скорость —
+- [x] T014 Тест валидации: неизвестная техника у врага, отрицательная скорость —
       `core/src/test/.../ContentLoaderTest.java`
 
 ## Phase 4: UI (US1)
 
-- [ ] T015 Модуль `ui` на Compose Desktop — `ui/build.gradle.kts`
-- [ ] T016 Экран сборки: 4 техники, 2 амулета, пересчёт характеристик — `ui/src/main/kotlin/.../LoadoutScreen.kt`
-- [ ] T017 Экран боя: HP, шкалы действий, лента событий, ускорение — `ui/.../BattleScreen.kt`
-- [ ] T018 Итог: исход, seed, разбор, повтор — `ui/.../ResultScreen.kt`
-- [ ] T019 Переходы между экранами, тема, запуск — `ui/.../App.kt`
+- [x] T015 Модуль `ui` на Compose Desktop — `ui/build.gradle.kts`
+- [x] T016 Экран сборки: 4 техники, 2 амулета, пересчёт характеристик — `ui/.../SetupScreen.kt`
+- [x] T017 Экран боя: полосы HP, лента событий, ускорение и пропуск — `ui/.../BattleScreen.kt`
+- [x] T018 Итог: исход, seed, разбор, повтор — `ui/.../ResultScreen.kt`
+- [x] T019 Переходы между экранами, тема, запуск — `ui/.../Main.kt`
 
 ## Phase 5: Детерминизм и баланс (US2, US3)
 
-- [ ] T020 Property-тест: 1000 случайных сборок, одинаковый seed → одинаковый лог —
+- [x] T020 Property-тест: 1000 случайных сборок, одинаковый seed → одинаковый лог —
       `core/src/test/.../DeterminismPropertyTest.java`
-- [ ] T021 Симулятор: `--battles N --seed S`, отчёт по проценту побед —
+- [x] T021 Симулятор: `--battles N --seed S`, отчёт по проценту побед —
       `sim/.../SimMain.java`
-- [ ] T022 Прогон 10 000 боёв, зафиксировать числа в `specs/001-mvp-autobattle/balance.md`
+- [x] T022 Прогон 10 000 боёв, зафиксировать числа в `specs/001-mvp-autobattle/balance.md`
 
 ## Проверка
 
-- [ ] T023 `gradlew build` зелёный, симулятор укладывается в 10 секунд на 10 000 боёв
-- [ ] T024 Ручной прогон UI: сборка → бой → итог → повтор по seed
+- [x] T023 `gradlew build` зелёный, симулятор укладывается в 10 секунд на 10 000 боёв
+- [x] T024 Ручной прогон UI: сборка → бой → итог → повтор по seed

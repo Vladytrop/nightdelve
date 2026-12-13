@@ -35,3 +35,10 @@ out/
 
 ### VS Code ###
 .vscode/
+
+### Логи запуска и снимки экрана ###
+*.log
+*.err
+*.out
+shot-*.png
+crop-*.png
