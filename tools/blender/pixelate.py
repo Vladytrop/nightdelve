@@ -243,6 +243,64 @@ def pixelate(src, dst, palette, target_height=96, scale=6, background=(0.10, 0.1
     return small.shape[1], small.shape[0]
 
 
+def sprite_strip(paths, dst, palette, target_height=96, margin=1, anchor_frames=None):
+    """Полоса кадров для игры: прозрачный фон, без увеличения.
+
+    Отличия от `pixelate` не косметические. Фон не запекается: спрайт ложится
+    на арену, и прямоугольник своего фона он нести не должен. Кадры не
+    увеличиваются: масштаб выбирает рантайм целым числом. Обрезка — по общей
+    рамке всех кадров: если обрезать каждый кадр по своему силуэту, на смене
+    клипа фигура прыгает по высоте и по ширине.
+
+    Возвращает размер ячейки, номер строки подошвы и колонку привязки — по
+    ним спрайт выравнивается по полу арены и по своему месту на ней.
+    """
+    frames = []
+    for path in paths:
+        small = downscale(load_rgba(path), target_height)
+        small = crisp_alpha(small)
+        small = boost_contrast(small)
+        small = quantize(small, palette)
+        small = inner_lines(small)
+        small = add_outline(small)
+        frames.append(small)
+
+    solid = np.zeros(frames[0].shape[:2], dtype=bool)
+    for frame in frames:
+        solid |= frame[..., 3] >= 0.5
+    rows = np.where(solid.any(axis=1))[0]
+    cols = np.where(solid.any(axis=0))[0]
+    top = max(0, rows[0] - margin)
+    bottom = min(solid.shape[0] - 1, rows[-1] + margin)
+    left = max(0, cols[0] - margin)
+    right = min(solid.shape[1] - 1, cols[-1] + margin)
+
+    cell_h = bottom - top + 1
+    cell_w = right - left + 1
+    strip = np.zeros((cell_h, cell_w * len(frames), 4), dtype=np.float32)
+    for index, frame in enumerate(frames):
+        strip[:, index * cell_w:(index + 1) * cell_w] = frame[top:bottom + 1, left:right + 1]
+
+    save_rgba(strip, dst)
+    # Колонка привязки — середина стоячей фигуры, а не середина ячейки:
+    # лежащая фигура расширяет ячейку, и по её центру стоящий герой уехал бы
+    # в сторону. Кадры для привязки задаёт генератор (стойка и удар).
+    if anchor_frames is None:
+        anchor_frames = range(len(frames))
+    anchor_rows = np.zeros(frames[0].shape[:2], dtype=bool)
+    for index in anchor_frames:
+        anchor_rows |= frames[index][..., 3] >= 0.5
+    anchor_cols = np.where(anchor_rows.any(axis=0))[0]
+    anchor = int(round((anchor_cols[0] + anchor_cols[-1]) / 2.0)) - int(left)
+    # Подошва и рост — по стоячим кадрам, а не по низу ячейки: кадр смерти
+    # уводит оружие и тело ниже пола, и низ ячейки перестаёт быть полом.
+    anchor_rows_y = np.where(anchor_rows.any(axis=1))[0]
+    foot = int(anchor_rows_y[-1] - top)
+    stand = int(anchor_rows_y[-1] - anchor_rows_y[0] + 1)
+    return {"cell": [int(cell_w), int(cell_h)], "foot": foot,
+            "anchor": anchor, "stand": stand}
+
+
 def sheet(entries, dst, gap=12, background=(0.10, 0.12, 0.15), scale=5):
     """Полоса готовых спрайтов в один ряд — чтобы судить о стиле вместе."""
     arrays = []

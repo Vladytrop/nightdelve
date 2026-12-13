@@ -24,16 +24,23 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.FilterQuality
 import com.game.nightdelve.ui.render.SceneState
+import com.game.nightdelve.ui.render.SpriteFigure
+import com.game.nightdelve.ui.render.SpriteSet
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,6 +50,7 @@ import com.game.nightdelve.core.content.StatusKind
 import com.game.nightdelve.core.element.Element
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Что произошло на арене и когда — по времени кадров, в миллисекундах. */
@@ -74,10 +82,11 @@ private const val CRIT_SHAKE_MS = 200L
 private const val LUNGE_SECONDS = 0.30f
 
 /**
- * Арена боя: две фигуры рисуются кодом, без картинок-ассетов.
+ * Арена боя: фигуры рисуются спрайтами (или плоскими путями, если атласов нет).
  *
  * <p>Анимация выводится из трёх вещей: момента последнего действия (рывок),
  * списка эффектов (числа, лечение) и текущего набора статусов на каждом юните.
+ * Поза не считается: спрайтовый путь берёт готовый кадр из атласа.
  */
 @Composable
 internal fun BattleArena(
@@ -100,6 +109,7 @@ internal fun BattleArena(
     heroDeadAt: Long = 0L,
     enemyDeadAt: Long = 0L,
     speed: Int = 1,
+    sprites: SpriteSet? = null,
     gl: GlArena? = null,
 ) {
     val frame3d = gl?.frame
@@ -257,9 +267,20 @@ internal fun BattleArena(
                 val heroFlash = flashAlpha(fx, heroId, clock)
                 val enemyFlash = flashAlpha(fx, enemyId, clock)
 
-                // Погибший оседает к земле и теряет цвет.
-                val heroSink = if (heroDead) 10f * scale else 0f
-                val enemySink = if (enemyDead) 12f * scale else 0f
+                // Спрайты: кадр берётся из атласа, поза не считается.
+                val heroSprite = sprites?.figure("hero")
+                val enemySprite = sprites?.figure(SpriteSet.keyOf(enemyId))
+                // Пиксель общий на обе фигуры: атласы сняты одной камерой, и
+                // разный масштаб дал бы на одном экране разный размер пикселя.
+                val pixel = spritePixel(heroSprite ?: enemySprite, scale)
+
+                // Погибший оседает к земле и теряет цвет. У спрайта и наклон, и
+                // оседание уже в кадрах `death`: лишний сдвиг увёл бы фигуру под пол.
+                val heroSink = if (heroDead && heroSprite == null) 10f * scale else 0f
+                val enemySink = if (enemyDead && enemySprite == null) 12f * scale else 0f
+                // Дыхание — тоже свойство плоского вида: в спрайтах оно в кадрах.
+                val heroLift = if (heroSprite != null) 0f else breathe
+                val enemyLift = if (enemySprite != null) 0f else breathe * 0.8f
 
                 // Ореол стихии приглушён: главным ярким элементом должна быть кромка.
                 if (!threeD) {
@@ -276,43 +297,74 @@ internal fun BattleArena(
                 }
 
                 drawStatusAura(
-                    Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
+                    Offset(heroBase.x + heroLunge, heroBase.y + heroLift + heroSink),
                     scale, heroStatuses,
                 )
                 drawStatusAura(
-                    Offset(enemyBase.x + enemyLunge, enemyBase.y + breathe * 0.8f + enemySink),
+                    Offset(enemyBase.x + enemyLunge, enemyBase.y + enemyLift + enemySink),
                     scale, enemyStatuses,
                 )
 
                 if (!threeD) {
-                    drawFigure(
-                        figure = Figures.delver,
-                        base = Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
-                        scale = scale,
-                        rim = Palette.steel,
-                        mass = heroMass(),
-                        accent = elementColor(heroElement),
-                        flash = heroFlash,
-                        dead = heroDead,
-                        clock = clock,
-                    )
-                    drawFigure(
-                        figure = Figures.enemy(enemyId),
-                        base = Offset(enemyBase.x + enemyLunge, enemyBase.y + breathe * 0.8f + enemySink),
-                        scale = scale,
-                        rim = elementColor(enemyElement),
-                        mass = elementMass(enemyElement),
-                        accent = elementColor(enemyElement),
-                        flash = enemyFlash,
-                        dead = enemyDead,
-                        clock = clock,
-                    )
+                    val heroFeet = Offset(heroBase.x + heroLunge, heroBase.y + heroLift + heroSink)
+                    val enemyFeet = Offset(enemyBase.x + enemyLunge, enemyBase.y + enemyLift + enemySink)
+                    // Кадр выбирается только из часов арены, момента удара и
+                    // смерти: одинаковый бой даёт одинаковые кадры.
+                    if (heroSprite != null) {
+                        val frame = heroSprite.frame(
+                            clock = clock,
+                            attackAt = if (actorId == heroId) actorAt else 0L,
+                            dead = heroDead,
+                            deadAt = heroDeadAt,
+                            speed = speed,
+                        )
+                        drawSprite(heroSprite, frame, heroFeet, pixel, mirror = false, flash = heroFlash)
+                    } else {
+                        drawFigure(
+                            figure = Figures.delver,
+                            base = heroFeet,
+                            scale = scale,
+                            rim = Palette.steel,
+                            mass = heroMass(),
+                            accent = elementColor(heroElement),
+                            flash = heroFlash,
+                            dead = heroDead,
+                            clock = clock,
+                        )
+                    }
+
+                    if (enemySprite != null) {
+                        val frame = enemySprite.frame(
+                            clock = clock,
+                            attackAt = if (actorId == enemyId) actorAt else 0L,
+                            dead = enemyDead,
+                            deadAt = enemyDeadAt,
+                            speed = speed,
+                        )
+                        // Враг стоит справа и смотрит влево: зеркало спрайта,
+                        // отдельные кадры для левого вида не нужны.
+                        drawSprite(enemySprite, frame, enemyFeet, pixel, mirror = true, flash = enemyFlash)
+                    } else {
+                        drawFigure(
+                            figure = Figures.enemy(enemyId),
+                            base = enemyFeet,
+                            scale = scale,
+                            rim = elementColor(enemyElement),
+                            mass = elementMass(enemyElement),
+                            accent = elementColor(enemyElement),
+                            flash = enemyFlash,
+                            dead = enemyDead,
+                            clock = clock,
+                        )
+                    }
                 }
 
                 // Дуга замаха: след оружия по ходу рывка. Гаснет к концу, поэтому
-                // не остаётся постоянной аркой над ареной.
+                // не остаётся постоянной аркой над ареной. У спрайта дуга лишняя:
+                // клинок нарисован в кадре, а гладкая арка поверх пикселей
+                // читается чужой деталью.
                 val swing = ((sinceAction - 0.02f) / (LUNGE_SECONDS * 1.15f)).coerceIn(0f, 1f)
-                when (actorId) {
+                if (sprites == null) when (actorId) {
                     heroId -> {
                         val pivot = Offset(heroBase.x + heroLunge + 4f * scale, heroBase.y + breathe - 74f * scale)
                         drawSwing(pivot, 52f * scale, -88f, 88f, swing, Palette.steel, scale)
@@ -596,8 +648,74 @@ private fun DrawScope.drawFloorFog(w: Float, groundY: Float, scale: Float) {
     )
 }
 
-/** Виньетка: края арены темнее центра, чтобы взгляд держался на фигурах. */
-private fun DrawScope.drawVignette(w: Float, h: Float) {
+/**
+ * Высота фигуры на арене в прежних единицах плоского вида: от неё считается
+ * целый масштаб спрайта. Плоский герой занимал около 122 единиц.
+ */
+private const val FIGURE_HEIGHT = 132f
+
+/** Сколько экранных пикселей приходится на один логический пиксель спрайта. */
+private fun spritePixel(figure: SpriteFigure?, scale: Float): Int {
+    if (figure == null) return 1
+    val desired = FIGURE_HEIGHT * scale
+    return (desired / figure.standHeight).roundToInt().coerceAtLeast(1)
+}
+
+/** Белая заливка поверх спрайта: вспышка попадания не съедает палитру. */
+private val FLASH_TINT by lazy { ColorFilter.tint(Color.White, BlendMode.SrcAtop) }
+
+/**
+ * Спрайт из атласа: одна ячейка, целый масштаб, подошва на линии пола.
+ *
+ * <p>Кадр ложится в целые экранные пиксели, а не в дробные: дробный шаг даёт
+ * разный размер пикселя по фигуре, и арт «плывёт». Выборка — ближайшим соседом
+ * (`FilterQuality.None`): сглаживание вернуло бы мыло, из-за которого 005 и
+ * затевалась.
+ */
+private fun DrawScope.drawSprite(
+    figure: SpriteFigure,
+    frame: Int,
+    base: Offset,
+    pixel: Int,
+    mirror: Boolean,
+    flash: Float,
+) {
+    val srcOffset = IntOffset((frame % figure.cells) * figure.cellWidth, 0)
+    val srcSize = IntSize(figure.cellWidth, figure.cellHeight)
+    val dstSize = IntSize(figure.cellWidth * pixel, figure.cellHeight * pixel)
+    // Ячейка ставится подошвой на пол и серединой стоячей фигуры на место —
+    // не центром ячейки: лежащая фигура ячейку расширяет, и центр уехал бы.
+    val dstOffset = IntOffset(
+        (base.x - figure.anchor * pixel).roundToInt(),
+        (base.y - (figure.foot + 1) * pixel).roundToInt(),
+    )
+
+    fun pass(alpha: Float, filter: ColorFilter?) {
+        drawImage(
+            image = figure.atlas,
+            srcOffset = srcOffset,
+            srcSize = srcSize,
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            alpha = alpha,
+            colorFilter = filter,
+            filterQuality = FilterQuality.None,
+        )
+    }
+
+    if (mirror) {
+        // Отражение вокруг подошвы: враг смотрит влево, кадров для этого не нужно.
+        scale(scaleX = -1f, scaleY = 1f, pivot = Offset(base.x, base.y)) {
+            pass(1f, null)
+            if (flash > 0f) pass(flash * 0.6f, FLASH_TINT)
+        }
+    } else {
+        pass(1f, null)
+        if (flash > 0f) pass(flash * 0.6f, FLASH_TINT)
+    }
+}
+
+/** Виньетка: края арены темнее центра, чтобы взгляд держался на фигурах. */private fun DrawScope.drawVignette(w: Float, h: Float) {
     val radius = (if (w > h) w else h) * 0.72f
     drawRect(
         brush = Brush.radialGradient(

@@ -23,6 +23,15 @@ internal object AttackTiming {
     const val HIT_AT_MS = WINDUP_MS + STRIKE_MS
 
     /**
+     * Границы фаз в долях клипа: те же числа, что стоят в позах, но выведенные
+     * из длительностей. По ним выбирается кадр спрайта и считается поза 3D —
+     * кадр и поза не могут разъехаться.
+     */
+    const val WINDUP_PHASE = WINDUP_MS / TOTAL_MS
+    const val STRIKE_PHASE = (WINDUP_MS + STRIKE_MS) / TOTAL_MS
+    const val CONTACT_PHASE = (WINDUP_MS + STRIKE_MS + CONTACT_MS) / TOTAL_MS
+
+    /**
      * Множитель длительности для скорости боя: на 4× клип сжимается вчетверо,
      * иначе удар не успевает закончиться до следующего события ленты. Порядок
      * фаз при этом не меняется — меняется только их длительность.

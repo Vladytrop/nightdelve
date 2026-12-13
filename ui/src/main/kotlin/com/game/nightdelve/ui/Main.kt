@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -21,6 +22,7 @@ import com.game.nightdelve.core.combat.Loadout
 import com.game.nightdelve.core.content.ContentLoader
 import com.game.nightdelve.core.content.Technique
 import com.game.nightdelve.core.content.Charm
+import com.game.nightdelve.ui.render.SpriteSet
 
 fun main() = application {
     val content = remember { ContentLoader().load() }
@@ -43,11 +45,51 @@ fun main() = application {
 
         val silhouettes = remember { System.getenv("NIGHTDELVE_SILHOUETTES") != null }
         val poseSheet = remember { System.getenv("NIGHTDELVE_POSES") != null }
+        // Замер частоты кадровых часов: печатает, сколько раз Compose успел
+        // пройти цикл отрисовки. Это НЕ время кадра и не частота монитора:
+        // часы не ждут вертикальную синхронизацию, а счётчик сам их
+        // запрашивает. Нужен как грубый признак «арена не упирается»;
+        // честный замер fps требует внешнего инструмента.
+        val fpsMeter = remember { System.getenv("NIGHTDELVE_FPS") != null }
+        if (fpsMeter) {
+            LaunchedEffect(Unit) {
+                var frames = 0
+                var since = withFrameMillis { it }
+                while (true) {
+                    val now = withFrameMillis { it }
+                    frames++
+                    val elapsed = now - since
+                    if (elapsed >= 1000L) {
+                        println("Тиков кадровых часов: ${frames * 1000L / elapsed}/с")
+                        frames = 0
+                        since = now
+                    }
+                }
+            }
+        }
+        // Порядок путей: спрайты по умолчанию, 3D — только флагом для сравнения,
+        // без атласов — прежние плоские фигуры. Причина выбора идёт в лог.
+        val render3d = remember { System.getenv("NIGHTDELVE_RENDER") == "3d" }
+        val sprites = remember {
+            if (render3d) {
+                null
+            } else {
+                SpriteSet.load().also { set ->
+                    println(
+                        if (set == null) {
+                            "Арена: спрайтов нет, остаются плоские фигуры"
+                        } else {
+                            "Арена: спрайты, фигур ${set.size}"
+                        },
+                    )
+                }
+            }
+        }
         // 3D-арена живёт всё время работы приложения: контекст GL дорог,
-        // и пересоздавать его на каждый бой незачем.
-        val glArena = remember { GlArena() }
+        // и пересоздавать его на каждый бой незачем. Поднимается только по флагу.
+        val glArena = remember { if (render3d) GlArena() else null }
         DisposableEffect(glArena) {
-            onDispose { glArena.dispose() }
+            onDispose { glArena?.dispose() }
         }
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
         var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
@@ -116,6 +158,7 @@ fun main() = application {
                         config = current.config,
                         result = current.result,
                         onDone = { screen = Screen.Result(current.config, current.result) },
+                        sprites = sprites,
                         gl = glArena,
                     )
 

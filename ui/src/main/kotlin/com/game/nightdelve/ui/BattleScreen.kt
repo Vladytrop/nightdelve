@@ -35,6 +35,7 @@ import com.game.nightdelve.core.combat.CombatEngine
 import com.game.nightdelve.core.combat.CombatEvent
 import com.game.nightdelve.core.content.ContentLibrary
 import com.game.nightdelve.core.element.Element
+import com.game.nightdelve.ui.render.SpriteSet
 import kotlinx.coroutines.delay
 
 @Composable
@@ -43,6 +44,7 @@ internal fun BattleScreen(
     config: RunConfig,
     result: CombatEngine.BattleResult,
     onDone: () -> Unit,
+    sprites: SpriteSet? = null,
     gl: GlArena? = null,
 ) {
     val events = result.events()
@@ -203,6 +205,7 @@ internal fun BattleScreen(
             heroDeadAt = heroDeadAt,
             enemyDeadAt = enemyDeadAt,
             speed = speed,
+            sprites = sprites,
             gl = gl,
         )
 

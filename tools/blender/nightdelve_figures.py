@@ -24,6 +24,7 @@
 экспорте конвертация Y-up выключается (`export_yup=False`).
 """
 
+import json
 import math
 import os
 import sys
@@ -1126,6 +1127,325 @@ def clear_pose(fig, empties):
         empties[name].rotation_euler = (0.0, 0.0, 0.0)
 
 
+def reset_frame(fig, empties, bases):
+    """Вернуть скелет в исходное положение перед кадром клипа.
+
+    Поза ставится поверх исходной, поэтому без сброса кадры накапливались бы:
+    замах следующего кадра начинался бы с позы предыдущего.
+    """
+    for name, _parent, _pivot in fig.bones:
+        empties[name].rotation_euler = (0.0, 0.0, 0.0)
+        empties[name].location = bases[name].copy()
+        empties[name].scale = (1.0, 1.0, 1.0)
+
+
+def tilt_root(fig, empties, angle, lift=0.0):
+    """Наклонить всю фигуру вокруг ступней, а не вокруг таза.
+
+    Вращение корневой кости поворачивает тело вокруг её точки, и фигура
+    повисает в воздухе. Смещение корня возвращает ступни на пол: точка
+    вращения переносится в (x, 0, z) — на линию пола под тазом.
+
+    <p>`lift` — подъём после наклона: у повёрнутого тела середина оказывается
+    под линией пола, и труп наполовину уходит в землю. Подъём на половину
+    толщины корпуса кладёт его на пол, а не в пол.
+    """
+    root = next(name for name, parent, _pivot in fig.bones if parent is None)
+    obj = empties[root]
+    pivot = obj.location.copy()
+    feet = Vector((pivot.x, 0.0, pivot.z))
+    rot = Euler((0.0, 0.0, angle), "XYZ").to_matrix()
+    delta = rot @ (pivot - feet) - (pivot - feet)
+    obj.rotation_euler = (0.0, 0.0, angle)
+    obj.location = pivot + delta
+    obj.location.y += lift
+
+
+def sink_root(fig, empties, drop):
+    """Опустить всю фигуру к полу — так умирает вихрь.
+
+    Наклон и сжатие ему не подходят: поворот круглой сферы не виден, а масштаб
+    корня тянет фигуру под пол (дети костей сидят не в его локальных
+    координатах). Опускание — чистый перенос и врёт меньше всего: дух оседает
+    и уходит в пол.
+    """
+    root = next(name for name, parent, _pivot in fig.bones if parent is None)
+    empties[root].location.y -= drop
+
+
+# --- Кадры клипов: их выбирает рантайм, позы авторятся здесь --------------
+IDLE_FRAMES = 4
+ATTACK_FRAMES = 4
+DEATH_FRAMES = 4
+IDLE_MS = 720
+ATTACK_MS = 420
+DEATH_MS = 900
+
+# Фазы, на которых снят удар, и границы, по которым рантайм выбирает кадр,
+# берутся из одного набора: 0.334 / 0.572 / 0.714 — это `AttackTiming` из
+# `Clips.kt` (замах 140 мс, выпад 100, контакт 60, возврат 120 при 420).
+# Кадры снимаются в СЕРЕДИНЕ фазы, а не на границе: на самой границе поза
+# равна соседней (в 0.714 спуск уже закончен), и в атласе появлялся дубль.
+ATTACK_PHASES = (0.30, 0.55, 0.66, 0.88)
+DEATH_STEPS = (0.25, 0.5, 0.75, 1.0)
+
+# Падение повторяет 3D (`FALL_ANGLE` = 1.35): фигура должна лежать, а не
+# застывать в полупоклоне. Кадр рендера шире фигуры ровно для этого — в узкий
+# кадр лежащая фигура не влезает.
+FALL_TILT = 1.35
+
+# Подъём на падении: повёрнутое тело ложится серединой на линию пола и без
+# подъёма уходит в землю. Четверть роста — примерно половина толщины корпуса.
+FALL_LIFT = 0.24
+
+
+def _lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def _ease_out(t):
+    return 1.0 - (1.0 - t) * (1.0 - t)
+
+
+def _ease_in(t):
+    return t * t
+
+
+def hero_pose(breath=0.0, phase=0.0, attacking=False):
+    """Стойка и удар героя: числа перенесены из `heroPose` в `Clips.kt`."""
+    shoulder, elbow, wrist = 0.05, 0.42, 0.02
+    twist = lean = 0.0
+
+    if attacking:
+        if phase < 0.334:
+            t = _ease_out(phase / 0.334)
+            shoulder = _lerp(0.05, 0.25, t)
+            elbow = _lerp(0.42, 1.75, t)
+            wrist = _lerp(0.02, 0.35, t)
+            twist = _lerp(0.0, -0.42, t)
+            lean = _lerp(0.0, 0.10, t)
+        elif phase < 0.572:
+            t = _ease_in((phase - 0.334) / 0.238)
+            shoulder = _lerp(0.25, 1.05, t)
+            elbow = _lerp(1.75, 0.10, t)
+            wrist = _lerp(0.35, -0.45, t)
+            twist = _lerp(-0.42, 0.38, t)
+            lean = _lerp(0.10, -0.16, t)
+        elif phase < 0.714:
+            # Контакт: клинок доведён вниз-вперёд. Прямой выпад из `Clips.kt`
+            # смотрит в камеру спрайта и читается спицей у шлема; рубящий
+            # спуск с кистью, довёрнутой вниз, виден всей длиной лезвия.
+            shoulder, elbow, wrist = 1.05, 0.10, -0.70
+            twist, lean = 0.38, -0.16
+        else:
+            t = _ease_out((phase - 0.714) / 0.286)
+            shoulder = _lerp(1.05, 0.05, t)
+            elbow = _lerp(0.10, 0.42, t)
+            wrist = _lerp(-0.70, 0.02, t)
+            twist = _lerp(0.38, 0.0, t)
+            lean = _lerp(-0.16, 0.0, t)
+
+    return {
+        "pelvis": (0.0, 0.0, breath * 0.006),
+        "spine": (breath * 0.010, twist, lean),
+        "head": (0.0, -twist * 0.45, -lean * 0.5),
+        "shoulder_r": (0.0, 0.0, shoulder),
+        "elbow_r": (0.0, 0.0, elbow),
+        "wrist_r": (0.0, 0.0, wrist),
+        "shoulder_l": (0.0, 0.0, 0.18 - twist * 0.25),
+        "elbow_l": (0.0, 0.0, 0.30),
+        "wrist_l": (0.0, 0.0, -0.10),
+        "hip_r": (0.0, 0.0, 0.02),
+        "knee_r": (0.0, 0.0, -0.04),
+        "ankle_r": (0.0, 0.0, 0.02),
+        "hip_l": (0.0, 0.0, -0.02),
+        "knee_l": (0.0, 0.0, -0.04),
+        "ankle_l": (0.0, 0.0, 0.02),
+        "cape": (0.05 + breath * 0.02 - lean * 0.6, 0.0, 0.0),
+    }
+
+
+def warden_pose(breath=0.0, phase=0.0, attacking=False):
+    """Стойка и удар стража: числа из `wardenPose` в `Clips.kt`."""
+    shoulder, elbow, wrist = 0.10, 0.28, 0.0
+    guard, guard_elbow = 0.42, 0.68
+    twist = lean = 0.0
+
+    if attacking:
+        if phase < 0.334:
+            t = _ease_out(phase / 0.334)
+            shoulder = _lerp(0.10, -0.35, t)
+            elbow = _lerp(0.28, 0.45, t)
+            wrist = _lerp(0.0, 0.55, t)
+            guard = _lerp(0.42, 0.24, t)
+            guard_elbow = _lerp(0.68, 0.86, t)
+            twist = _lerp(0.0, -0.24, t)
+            lean = _lerp(0.0, 0.08, t)
+        elif phase < 0.572:
+            t = _ease_in((phase - 0.334) / 0.238)
+            shoulder = _lerp(-0.35, 1.20, t)
+            elbow = _lerp(0.45, 0.10, t)
+            wrist = _lerp(0.55, -1.62, t)
+            guard = _lerp(0.24, 0.72, t)
+            guard_elbow = _lerp(0.86, 0.55, t)
+            twist = _lerp(-0.24, 0.26, t)
+            lean = _lerp(0.08, -0.14, t)
+        elif phase < 0.714:
+            shoulder, elbow, wrist = 1.20, 0.10, -1.62
+            guard, guard_elbow = 0.72, 0.55
+            twist, lean = 0.26, -0.14
+        else:
+            t = _ease_out((phase - 0.714) / 0.286)
+            shoulder = _lerp(1.20, 0.10, t)
+            elbow = _lerp(0.10, 0.28, t)
+            wrist = _lerp(-1.62, 0.0, t)
+            guard = _lerp(0.72, 0.42, t)
+            guard_elbow = _lerp(0.55, 0.68, t)
+            twist = _lerp(0.26, 0.0, t)
+            lean = _lerp(-0.14, 0.0, t)
+
+    return {
+        "pelvis": (0.0, 0.0, breath * 0.005),
+        "spine": (0.0, twist, lean + breath * 0.006),
+        "head": (0.0, -twist * 0.5, -lean * 0.4),
+        "shoulder_r": (0.0, 0.0, shoulder),
+        "elbow_r": (0.0, 0.0, elbow),
+        "wrist_r": (0.0, 0.0, wrist),
+        "shoulder_l": (0.0, 0.0, guard),
+        "elbow_l": (0.0, 0.0, guard_elbow),
+        "wrist_l": (0.0, 0.0, -(guard + guard_elbow)),
+        "hip_r": (0.0, 0.0, 0.03),
+        "knee_r": (0.0, 0.0, -0.05),
+        "ankle_r": (0.0, 0.0, 0.02),
+        "hip_l": (0.0, 0.0, -0.03),
+        "knee_l": (0.0, 0.0, -0.05),
+        "ankle_l": (0.0, 0.0, 0.02),
+        "cape": (0.04 - lean * 0.5, 0.0, 0.0),
+    }
+
+
+def crawler_pose(clock=0.0, breath=0.0, phase=0.0, attacking=False):
+    """Ползун: числа из `crawlerPose` в `Clips.kt`."""
+    dip = 0.0
+    if attacking:
+        if phase < 0.334:
+            dip = 0.12 * _ease_out(phase / 0.334)
+        elif phase < 0.572:
+            dip = _lerp(0.12, -0.38, _ease_in((phase - 0.334) / 0.238))
+        elif phase < 0.714:
+            dip = -0.38
+        else:
+            dip = _lerp(-0.38, 0.0, _ease_out((phase - 0.714) / 0.286))
+
+    pose = {
+        "body": (0.0, 0.0, breath * 0.010 + dip * 0.18),
+        "neck": (0.0, 0.0, -0.04 + dip * 0.55),
+        "head": (0.0, 0.0, -0.02 + dip * 0.45),
+    }
+    for leg in range(8):
+        wave = math.sin(clock / 240.0 + leg * 0.9)
+        brace = -dip * (0.35 if leg % 2 == 0 else 0.20)
+        pose[f"leg{leg}_hip"] = (0.0, wave * 0.14 + brace, 0.0)
+        pose[f"leg{leg}_knee"] = (0.0, -wave * 0.18 - brace, 0.0)
+        pose[f"leg{leg}_ankle"] = (0.0, wave * 0.08, 0.0)
+    return pose
+
+
+def wisp_pose(clock=0.0, breath=0.0, phase=0.0, attacking=False):
+    """Вихрь: числа из `wispPose` в `Clips.kt`."""
+    surge = 0.0
+    if attacking:
+        if phase < 0.334:
+            surge = -0.5 * _ease_out(phase / 0.334)
+        elif phase < 0.572:
+            surge = _lerp(-0.5, 1.0, _ease_out((phase - 0.334) / 0.238))
+        elif phase < 0.714:
+            surge = 1.0
+        else:
+            surge = _lerp(1.0, 0.0, _ease_out((phase - 0.714) / 0.286))
+
+    pose = {
+        "root": (0.0, 0.05 * math.sin(clock / 900.0), breath * 0.02),
+        "core": (breath * 0.01, 0.0, 0.0),
+    }
+    for index in range(6):
+        wave = math.sin(clock / 260.0 + index * 1.05)
+        lag = math.sin(clock / 260.0 + index * 1.05 - 0.9)
+        pose[f"tendril{index}"] = (wave * 0.20, wave * 0.45, surge * 0.55)
+        pose[f"tendril{index}_tip"] = (lag * 0.35, lag * 0.30, surge * 0.35)
+    return pose
+
+
+def pose_of(name, clock=0.0, breath=0.0, phase=0.0, attacking=False):
+    if name == "hero":
+        return hero_pose(breath, phase, attacking)
+    if name == "warden":
+        return warden_pose(breath, phase, attacking)
+    if name == "crawler":
+        return crawler_pose(clock, breath, phase, attacking)
+    return wisp_pose(clock, breath, phase, attacking)
+
+
+# Кого роняет смерть: у вихря нет ног, ему наклон не нужен — он опадает
+# щупальцами и гаснет в игре.
+DEATH_BONES = {
+    "hero": ("pelvis", "spine", "head"),
+    "warden": ("pelvis", "spine", "head"),
+    "crawler": ("body", "neck", "head"),
+    "wisp": ("core",),
+}
+DEATH_ANGLES = (-0.18, 0.26, 0.55)
+
+# У кого в руке длинное оружие: на падении кисть доворачивается на угол
+# наклона тела, и клинок ложится вдоль корпуса, а не свисает сквозь пол.
+DEATH_WEAPON = ("hero", "warden")
+
+
+def death_overlay(pose, name, t):
+    for bone, angle in zip(DEATH_BONES[name], DEATH_ANGLES):
+        x, y, z = pose.get(bone, (0.0, 0.0, 0.0))
+        pose[bone] = (x + angle * t, y, z)
+    if name in DEATH_WEAPON:
+        # Доворот больше наклона тела: клинок не просто перестаёт смотреть
+        # вниз, а ложится вдоль земли. Ровно на угле наклона он остаётся
+        # под сорок градусов к полу и протыкает его на кадре.
+        x, y, z = pose.get("wrist_r", (0.0, 0.0, 0.0))
+        pose["wrist_r"] = (x, y, z + 2.05 * t)
+    return pose
+
+
+def clip_frames(name):
+    """Все кадры фигуры по порядку: клип, поза, наклон, подъём, опускание.
+
+    Порядок важен: по нему считается смещение клипа в атласе, и его же
+    читает рантайм из манифеста.
+    """
+    frames = []
+    for index in range(IDLE_FRAMES):
+        breath = math.sin(2.0 * math.pi * index / IDLE_FRAMES)
+        clock = index * (IDLE_MS / IDLE_FRAMES)
+        frames.append(("idle", pose_of(name, clock=clock, breath=breath), 0.0, 0.0, 0.0))
+    for phase in ATTACK_PHASES:
+        frames.append((
+            "attack",
+            pose_of(name, clock=phase * ATTACK_MS, phase=phase, attacking=True),
+            0.0, 0.0, 0.0,
+        ))
+    tilt = 0.0 if name == "wisp" else -FALL_TILT
+    lift = 0.0 if name == "wisp" else FALL_LIFT
+    drop = 0.42 if name == "wisp" else 0.0
+    for step in DEATH_STEPS:
+        base = pose_of(name)
+        frames.append((
+            "death",
+            death_overlay(base, name, step),
+            tilt * step,
+            lift * step,
+            drop * step,
+        ))
+    return frames
+
+
 # --- Свет, земля, камера: кадр в духе референса ---------------------------
 def build_stage(scene):
     """Тёплый закатный свет, зелёная земля и холодный подсвет.
@@ -1345,6 +1665,13 @@ def main():
         ("wisp", build_wisp, False),
     ]
 
+    # `ND_ONLY=hero` прогоняет одну фигуру: кадры клипов смотрят глазами по
+    # одной, а полный прогон — минуты. На результат для остальных не влияет.
+    only = os.environ.get("ND_ONLY", "")
+    if only:
+        wanted = {name.strip() for name in only.split(",") if name.strip()}
+        builders = [item for item in builders if item[0] in wanted]
+
     figures = []
     for name, builder, stand in builders:
         fig = builder()
@@ -1395,6 +1722,11 @@ def main():
     os.makedirs(shot_dir, exist_ok=True)
     pixel_dir = os.path.join(out_dir, "pixel")
     os.makedirs(pixel_dir, exist_ok=True)
+    sprite_dir = os.path.join(out_dir, "sprites")
+    os.makedirs(sprite_dir, exist_ok=True)
+    frame_dir = os.path.join(out_dir, "frames")
+    os.makedirs(frame_dir, exist_ok=True)
+    manifest = {"figures": {}}
     scene.render.film_transparent = True
 
     pixel_paths = []
@@ -1406,7 +1738,7 @@ def main():
         ground.hide_render = True
     # Спрайт рисуется плоским материалом: цвет вершин без влияния ламп.
     set_material(figures, flat_material())
-    for fig, _empties in figures:
+    for fig, empties in figures:
         for other, _e in figures:
             visible = other.name == fig.name
             for obj, _bone, _role in other.parts:
@@ -1422,12 +1754,82 @@ def main():
         scene.render.filepath = beauty
         bpy.ops.render.render(write_still=True)
 
-        # Пиксельный проход: из этого же кадра получается спрайт.
+        # Пиксельный проход: из этого же кадра получается спрайт для листа.
         palette = pixelate.build_palette(fig.palette)
         target = os.path.join(pixel_dir, f"{fig.name}.png")
         size = pixelate.pixelate(beauty, target, palette, target_height=96, scale=6)
         pixel_paths.append(target)
         print(f"ND_PIXEL {fig.name} {size[0]}x{size[1]} px")
+
+        # Кадры клипов для игры. Снимаются в одном кадре камеры на все клипы:
+        # если кадрировать каждый клип отдельно, стоячая фигура и лежащая
+        # окажутся разного размера, и на смерти фигура «прыгнет» масштабом.
+        bases = {name: empties[name].location.copy() for name, _p, _piv in fig.bones}
+        frames = clip_frames(fig.name)
+        # Камера кадрируется по стоячим кадрам. Лежащая фигура растягивает
+        # габариты вдвое, и все стоячие кадры вышли бы вдвое мельче — на
+        # арене это видно сразу: спрайт перестаёт быть пиксель-артом.
+        stand_points = []
+        for clip, pose, tilt, lift, drop in frames:
+            if clip == "death":
+                continue
+            reset_frame(fig, empties, bases)
+            apply_pose(fig, empties, pose)
+            stand_points.extend(figure_points(fig))
+
+        drop_camera(scene)
+        # Кадр шире фигуры: падение укладывает её поперёк, и в узкий кадр
+        # она не влезает. Ширина кратна шагу пикселя, иначе reshape в
+        # `pixelate.downscale` не сходится.
+        setup_render(scene, width=896, height=760, transparent=True)
+        frame_camera(scene, stand_points, azimuth_deg=SPRITE_AZIMUTH,
+                     elevation_deg=SPRITE_ELEVATION, lens=82.0, fill=0.97)
+        frame_paths = []
+        for index, (_clip, pose, tilt, lift, drop) in enumerate(frames):
+            reset_frame(fig, empties, bases)
+            apply_pose(fig, empties, pose)
+            if tilt:
+                tilt_root(fig, empties, tilt, lift)
+            if drop:
+                sink_root(fig, empties, drop)
+            path = os.path.join(frame_dir, f"{fig.name}_{index:02d}.png")
+            scene.render.filepath = path
+            bpy.ops.render.render(write_still=True)
+            frame_paths.append(path)
+
+        atlas = os.path.join(sprite_dir, f"{fig.name}.png")
+        # Привязка по стоячим кадрам: клипы идут в атласе в порядке idle,
+        # attack, death, поэтому лежащие кадры — последние.
+        standing = list(range(IDLE_FRAMES + ATTACK_FRAMES))
+        info = pixelate.sprite_strip(frame_paths, atlas, palette,
+                                     target_height=96, anchor_frames=standing)
+        entry = {
+            "atlas": f"{fig.name}.png",
+            "cell": info["cell"],
+            "foot": info["foot"],
+            "anchor": info["anchor"],
+            "stand": info["stand"],
+            "clips": {},
+        }
+        start = 0
+        for clip, count, ms in (
+            ("idle", IDLE_FRAMES, IDLE_MS),
+            ("attack", ATTACK_FRAMES, ATTACK_MS),
+            ("death", DEATH_FRAMES, DEATH_MS),
+        ):
+            entry["clips"][clip] = {"start": start, "count": count, "ms": ms}
+            start += count
+        manifest["figures"][fig.name] = entry
+        print(f"ND_ATLAS {fig.name} cell={info['cell']} foot={info['foot']} "
+              f"anchor={info['anchor']} frames={len(frame_paths)}")
+
+        # Фигура возвращается в стойку: дальше лист и экспорт в позе покоя.
+        reset_frame(fig, empties, bases)
+
+    sprites_manifest = os.path.join(sprite_dir, "sprites.json")
+    with open(sprites_manifest, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, indent=2)
+    print(f"ND_SPRITES {sprite_dir}")
 
     sheet_path = os.path.join(out_dir, "figures_pixel.png")
     sheet_size = pixelate.sheet(pixel_paths, sheet_path, gap=10, scale=4)

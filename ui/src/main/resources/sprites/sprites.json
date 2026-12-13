@@ -1,0 +1,112 @@
+{
+  "figures": {
+    "hero": {
+      "atlas": "hero.png",
+      "cell": [
+        62,
+        63
+      ],
+      "foot": 57,
+      "anchor": 22,
+      "stand": 57,
+      "clips": {
+        "idle": {
+          "start": 0,
+          "count": 4,
+          "ms": 720
+        },
+        "attack": {
+          "start": 4,
+          "count": 4,
+          "ms": 420
+        },
+        "death": {
+          "start": 8,
+          "count": 4,
+          "ms": 900
+        }
+      }
+    },
+    "crawler": {
+      "atlas": "crawler.png",
+      "cell": [
+        69,
+        75
+      ],
+      "foot": 56,
+      "anchor": 32,
+      "stand": 52,
+      "clips": {
+        "idle": {
+          "start": 0,
+          "count": 4,
+          "ms": 720
+        },
+        "attack": {
+          "start": 4,
+          "count": 4,
+          "ms": 420
+        },
+        "death": {
+          "start": 8,
+          "count": 4,
+          "ms": 900
+        }
+      }
+    },
+    "warden": {
+      "atlas": "warden.png",
+      "cell": [
+        56,
+        70
+      ],
+      "foot": 60,
+      "anchor": 21,
+      "stand": 60,
+      "clips": {
+        "idle": {
+          "start": 0,
+          "count": 4,
+          "ms": 720
+        },
+        "attack": {
+          "start": 4,
+          "count": 4,
+          "ms": 420
+        },
+        "death": {
+          "start": 8,
+          "count": 4,
+          "ms": 900
+        }
+      }
+    },
+    "wisp": {
+      "atlas": "wisp.png",
+      "cell": [
+        62,
+        81
+      ],
+      "foot": 62,
+      "anchor": 31,
+      "stand": 62,
+      "clips": {
+        "idle": {
+          "start": 0,
+          "count": 4,
+          "ms": 720
+        },
+        "attack": {
+          "start": 4,
+          "count": 4,
+          "ms": 420
+        },
+        "death": {
+          "start": 8,
+          "count": 4,
+          "ms": 900
+        }
+      }
+    }
+  }
+}
