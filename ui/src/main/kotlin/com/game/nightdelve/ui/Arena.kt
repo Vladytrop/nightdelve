@@ -29,16 +29,9 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.FilterQuality
-import com.game.nightdelve.ui.render.SceneState
 import com.game.nightdelve.ui.render.SpriteFigure
 import com.game.nightdelve.ui.render.SpriteSet
 import androidx.compose.ui.text.font.FontFamily
@@ -110,59 +103,10 @@ internal fun BattleArena(
     enemyDeadAt: Long = 0L,
     speed: Int = 1,
     sprites: SpriteSet? = null,
-    gl: GlArena? = null,
 ) {
-    val frame3d = gl?.frame
-
-    // 3D поднимается один раз и живёт до закрытия экрана: инициализация GL
-    // занимает десятки миллисекунд, повторять её на каждый кадр нельзя.
-    LaunchedEffect(gl) {
-        gl?.start()
-    }
-
-    // Состояние сцены собирается в композиции, а не в SideEffect: чтение часов
-    // и эффектов внутри эффекта не подписывает композицию на их изменение, и
-    // запрос кадра уходил бы только при сторонней перерисовке.
-    val sceneState = if (gl == null) {
-        null
-    } else {
-        SceneState(
-            clock = clock,
-            enemyId = enemyId,
-            heroRim = Palette.steel.toArgb(),
-            enemyRim = elementColor(enemyElement).toArgb(),
-            heroAccent = elementColor(heroElement).toArgb(),
-            enemyAccent = elementColor(enemyElement).toArgb(),
-            heroMass = heroMass().toArgb(),
-            enemyMass = elementMass(enemyElement).toArgb(),
-            heroAttackAt = if (actorId == heroId) actorAt else 0L,
-            enemyAttackAt = if (actorId == enemyId) actorAt else 0L,
-            heroDead = heroDead,
-            enemyDead = enemyDead,
-            heroFlash = flashAlpha(fx, heroId, clock),
-            enemyFlash = flashAlpha(fx, enemyId, clock),
-            speed = speed,
-            heroDeadAt = heroDeadAt,
-            enemyDeadAt = enemyDeadAt,
-        )
-    }
-
-    // Запрос кадра и публикация идут каждый кадр Compose, а не только когда
-    // кадр уже есть: иначе получается блокировка «нет кадра — нет запроса».
-    SideEffect {
-        if (gl != null && sceneState != null) {
-            gl.request(sceneState)
-            gl.publish()
-        }
-    }
-
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            // Размер снимается с самой арены, а не с картинки 3D: картинка
-            // создаётся только после первого кадра, и размер от неё приходил бы
-            // никогда — рендер ждал бы размера, а размер ждал бы кадра.
-            .onSizeChanged { gl?.resize(it.width, it.height) }
             .background(
                 Brush.verticalGradient(
                     0f to Palette.background,
@@ -171,28 +115,10 @@ internal fun BattleArena(
                 ),
             ),
     ) {
-        if (frame3d != null) {
-            // Кадр GL растягивается на арену; оверлеи ниже остаются Compose
-            // и лежат поверх, поэтому числа урона и шкалы не размываются.
-            Image(
-                bitmap = frame3d,
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                // Пиксельный режим: кадр меньше арены, растягивать его надо
-                // без сглаживания, иначе пиксели превращаются в кашу.
-                filterQuality = if (gl.pixelated) FilterQuality.None else FilterQuality.Low,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
         Canvas(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
-
-            // 3D уже нарисовал пол, фигуры и их тени: плоские слои не дублируем,
-            // иначе поверх объёма ляжет прежняя заливка.
-            val threeD = frame3d != null
 
             val groundY = h * 0.78f
             val scale = (h / 210f).coerceIn(0.9f, 2.6f)
@@ -210,50 +136,46 @@ internal fun BattleArena(
             translate(shakeX, shakeY) {
                 // Пол: полоса у ног светлее комнаты и гаснет к низу и к краям.
                 val floorY = groundY - 6f * scale
-                if (!threeD) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.28f to Palette.surfaceRaised.copy(alpha = 0.40f),
-                            0.7f to Palette.surface.copy(alpha = 0.14f),
-                            1f to Color.Transparent,
-                            startY = floorY - 34f * scale,
-                            endY = h,
-                        ),
-                        topLeft = Offset(0f, floorY - 34f * scale),
-                        size = Size(w, h - floorY + 34f * scale),
-                    )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.28f to Palette.surfaceRaised.copy(alpha = 0.40f),
+                        0.7f to Palette.surface.copy(alpha = 0.14f),
+                        1f to Color.Transparent,
+                        startY = floorY - 34f * scale,
+                        endY = h,
+                    ),
+                    topLeft = Offset(0f, floorY - 34f * scale),
+                    size = Size(w, h - floorY + 34f * scale),
+                )
 
-                    // Пятно света на полу: кромка фигур читается только на нём.
-                    val podiumRadius = w * 0.58f
-                    val podiumCenter = Offset(w / 2f, groundY + 4f * scale)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Palette.podium,
-                                Palette.podium.copy(alpha = 0.45f),
-                                Color.Transparent,
-                            ),
-                            center = podiumCenter,
-                            radius = podiumRadius,
+                // Пятно света на полу: кромка фигур читается только на нём.
+                val podiumRadius = w * 0.58f
+                val podiumCenter = Offset(w / 2f, groundY + 4f * scale)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Palette.podium,
+                            Palette.podium.copy(alpha = 0.45f),
+                            Color.Transparent,
                         ),
-                        radius = podiumRadius,
                         center = podiumCenter,
-                    )
+                        radius = podiumRadius,
+                    ),
+                    radius = podiumRadius,
+                    center = podiumCenter,
+                )
 
-                    // Туман у пола: слой между полом и фигурами.
-                    drawFloorFog(w, groundY, scale)
-                }
+                // Туман у пола: слой между полом и фигурами.
+                drawFloorFog(w, groundY, scale)
 
                 // Пыль в воздухе — позади фигур, чтобы не лезть на кромку.
                 drawAir(w, h, groundY, enemyElement, clock)
 
                 // Тени контакта: мягкий ореол и плотное ядро, сдвинутые против света.
                 val shadowShift = -LIGHT.x * 9f * scale
-                if (!threeD) {
-                    drawContactShadow(heroBase, 40f * scale, 10f * scale, shadowShift)
-                    drawContactShadow(enemyBase, 56f * scale, 12f * scale, shadowShift)
-                }
+                drawContactShadow(heroBase, 40f * scale, 10f * scale, shadowShift)
+                drawContactShadow(enemyBase, 56f * scale, 12f * scale, shadowShift)
 
                 val breathe = sin(clock / 720.0).toFloat() * 2.4f * scale
 
@@ -283,18 +205,16 @@ internal fun BattleArena(
                 val enemyLift = if (enemySprite != null) 0f else breathe * 0.8f
 
                 // Ореол стихии приглушён: главным ярким элементом должна быть кромка.
-                if (!threeD) {
-                    drawGlow(
-                        center = Offset(heroBase.x + heroLunge, heroBase.y - 56f * scale),
-                        radius = 128f * scale,
-                        color = elementColor(heroElement),
-                    )
-                    drawGlow(
-                        center = Offset(enemyBase.x + enemyLunge, enemyBase.y + Figures.enemy(enemyId).glowY * scale),
-                        radius = 128f * scale,
-                        color = elementColor(enemyElement),
-                    )
-                }
+                drawGlow(
+                    center = Offset(heroBase.x + heroLunge, heroBase.y - 56f * scale),
+                    radius = 128f * scale,
+                    color = elementColor(heroElement),
+                )
+                drawGlow(
+                    center = Offset(enemyBase.x + enemyLunge, enemyBase.y + Figures.enemy(enemyId).glowY * scale),
+                    radius = 128f * scale,
+                    color = elementColor(enemyElement),
+                )
 
                 drawStatusAura(
                     Offset(heroBase.x + heroLunge, heroBase.y + heroLift + heroSink),
@@ -305,58 +225,56 @@ internal fun BattleArena(
                     scale, enemyStatuses,
                 )
 
-                if (!threeD) {
-                    val heroFeet = Offset(heroBase.x + heroLunge, heroBase.y + heroLift + heroSink)
-                    val enemyFeet = Offset(enemyBase.x + enemyLunge, enemyBase.y + enemyLift + enemySink)
-                    // Кадр выбирается только из часов арены, момента удара и
-                    // смерти: одинаковый бой даёт одинаковые кадры.
-                    if (heroSprite != null) {
-                        val frame = heroSprite.frame(
-                            clock = clock,
-                            attackAt = if (actorId == heroId) actorAt else 0L,
-                            dead = heroDead,
-                            deadAt = heroDeadAt,
-                            speed = speed,
-                        )
-                        drawSprite(heroSprite, frame, heroFeet, pixel, mirror = false, flash = heroFlash)
-                    } else {
-                        drawFigure(
-                            figure = Figures.delver,
-                            base = heroFeet,
-                            scale = scale,
-                            rim = Palette.steel,
-                            mass = heroMass(),
-                            accent = elementColor(heroElement),
-                            flash = heroFlash,
-                            dead = heroDead,
-                            clock = clock,
-                        )
-                    }
+                val heroFeet = Offset(heroBase.x + heroLunge, heroBase.y + heroLift + heroSink)
+                val enemyFeet = Offset(enemyBase.x + enemyLunge, enemyBase.y + enemyLift + enemySink)
+                // Кадр выбирается только из часов арены, момента удара и
+                // смерти: одинаковый бой даёт одинаковые кадры.
+                if (heroSprite != null) {
+                    val frame = heroSprite.frame(
+                        clock = clock,
+                        attackAt = if (actorId == heroId) actorAt else 0L,
+                        dead = heroDead,
+                        deadAt = heroDeadAt,
+                        speed = speed,
+                    )
+                    drawSprite(heroSprite, frame, heroFeet, pixel, mirror = false, flash = heroFlash)
+                } else {
+                    drawFigure(
+                        figure = Figures.delver,
+                        base = heroFeet,
+                        scale = scale,
+                        rim = Palette.steel,
+                        mass = heroMass(),
+                        accent = elementColor(heroElement),
+                        flash = heroFlash,
+                        dead = heroDead,
+                        clock = clock,
+                    )
+                }
 
-                    if (enemySprite != null) {
-                        val frame = enemySprite.frame(
-                            clock = clock,
-                            attackAt = if (actorId == enemyId) actorAt else 0L,
-                            dead = enemyDead,
-                            deadAt = enemyDeadAt,
-                            speed = speed,
-                        )
-                        // Враг стоит справа и смотрит влево: зеркало спрайта,
-                        // отдельные кадры для левого вида не нужны.
-                        drawSprite(enemySprite, frame, enemyFeet, pixel, mirror = true, flash = enemyFlash)
-                    } else {
-                        drawFigure(
-                            figure = Figures.enemy(enemyId),
-                            base = enemyFeet,
-                            scale = scale,
-                            rim = elementColor(enemyElement),
-                            mass = elementMass(enemyElement),
-                            accent = elementColor(enemyElement),
-                            flash = enemyFlash,
-                            dead = enemyDead,
-                            clock = clock,
-                        )
-                    }
+                if (enemySprite != null) {
+                    val frame = enemySprite.frame(
+                        clock = clock,
+                        attackAt = if (actorId == enemyId) actorAt else 0L,
+                        dead = enemyDead,
+                        deadAt = enemyDeadAt,
+                        speed = speed,
+                    )
+                    // Враг стоит справа и смотрит влево: зеркало спрайта,
+                    // отдельные кадры для левого вида не нужны.
+                    drawSprite(enemySprite, frame, enemyFeet, pixel, mirror = true, flash = enemyFlash)
+                } else {
+                    drawFigure(
+                        figure = Figures.enemy(enemyId),
+                        base = enemyFeet,
+                        scale = scale,
+                        rim = elementColor(enemyElement),
+                        mass = elementMass(enemyElement),
+                        accent = elementColor(enemyElement),
+                        flash = enemyFlash,
+                        dead = enemyDead,
+                        clock = clock,
+                    )
                 }
 
                 // Дуга замаха: след оружия по ходу рывка. Гаснет к концу, поэтому

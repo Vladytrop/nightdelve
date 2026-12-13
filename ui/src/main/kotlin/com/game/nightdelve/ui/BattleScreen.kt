@@ -45,7 +45,6 @@ internal fun BattleScreen(
     result: CombatEngine.BattleResult,
     onDone: () -> Unit,
     sprites: SpriteSet? = null,
-    gl: GlArena? = null,
 ) {
     val events = result.events()
     var index by remember(result) { mutableStateOf(0) }
@@ -206,7 +205,6 @@ internal fun BattleScreen(
             enemyDeadAt = enemyDeadAt,
             speed = speed,
             sprites = sprites,
-            gl = gl,
         )
 
         UnitBar(

@@ -1,9 +1,8 @@
+# Каталог версий. Внешних зависимостей, кроме Compose и тестов, у UI нет:
+# 3D-слой и LWJGL удалены после перехода арены на спрайты (спека 006).
+
 [versions]
-lwjgl = "3.4.3"
-joml = "1.10.9"
 
 [libraries]
-lwjgl-core = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
-lwjgl-glfw = { module = "org.lwjgl:lwjgl-glfw", version.ref = "lwjgl" }
-lwjgl-opengl = { module = "org.lwjgl:lwjgl-opengl", version.ref = "lwjgl" }
-joml = { module = "org.joml:joml", version.ref = "joml" }
+
+[plugins]

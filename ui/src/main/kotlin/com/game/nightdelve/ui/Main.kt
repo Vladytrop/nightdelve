@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -44,52 +43,18 @@ fun main() = application {
         }
 
         val silhouettes = remember { System.getenv("NIGHTDELVE_SILHOUETTES") != null }
-        val poseSheet = remember { System.getenv("NIGHTDELVE_POSES") != null }
-        // Замер частоты кадровых часов: печатает, сколько раз Compose успел
-        // пройти цикл отрисовки. Это НЕ время кадра и не частота монитора:
-        // часы не ждут вертикальную синхронизацию, а счётчик сам их
-        // запрашивает. Нужен как грубый признак «арена не упирается»;
-        // честный замер fps требует внешнего инструмента.
-        val fpsMeter = remember { System.getenv("NIGHTDELVE_FPS") != null }
-        if (fpsMeter) {
-            LaunchedEffect(Unit) {
-                var frames = 0
-                var since = withFrameMillis { it }
-                while (true) {
-                    val now = withFrameMillis { it }
-                    frames++
-                    val elapsed = now - since
-                    if (elapsed >= 1000L) {
-                        println("Тиков кадровых часов: ${frames * 1000L / elapsed}/с")
-                        frames = 0
-                        since = now
-                    }
-                }
-            }
-        }
-        // Порядок путей: спрайты по умолчанию, 3D — только флагом для сравнения,
-        // без атласов — прежние плоские фигуры. Причина выбора идёт в лог.
-        val render3d = remember { System.getenv("NIGHTDELVE_RENDER") == "3d" }
+        // Спрайты по умолчанию; без атласов остаются плоские фигуры.
+        // Причина выбора идёт в лог.
         val sprites = remember {
-            if (render3d) {
-                null
-            } else {
-                SpriteSet.load().also { set ->
-                    println(
-                        if (set == null) {
-                            "Арена: спрайтов нет, остаются плоские фигуры"
-                        } else {
-                            "Арена: спрайты, фигур ${set.size}"
-                        },
-                    )
-                }
+            SpriteSet.load().also { set ->
+                println(
+                    if (set == null) {
+                        "Арена: спрайтов нет, остаются плоские фигуры"
+                    } else {
+                        "Арена: спрайты, фигур ${set.size}"
+                    },
+                )
             }
-        }
-        // 3D-арена живёт всё время работы приложения: контекст GL дорог,
-        // и пересоздавать его на каждый бой незачем. Поднимается только по флагу.
-        val glArena = remember { if (render3d) GlArena() else null }
-        DisposableEffect(glArena) {
-            onDispose { glArena?.dispose() }
         }
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
         var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
@@ -114,8 +79,6 @@ fun main() = application {
             Box(Modifier.fillMaxSize().background(Palette.background)) {
                 if (silhouettes) {
                     SilhouetteSheet()
-                } else if (poseSheet) {
-                    PoseSheet()
                 } else when (val current = screen) {
                     Screen.Setup -> SetupScreen(
                         content = content,
@@ -159,7 +122,6 @@ fun main() = application {
                         result = current.result,
                         onDone = { screen = Screen.Result(current.config, current.result) },
                         sprites = sprites,
-                        gl = glArena,
                     )
 
                     is Screen.Result -> ResultScreen(
