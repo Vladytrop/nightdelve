@@ -44,7 +44,9 @@ internal object Palette3d {
     fun material(kind: PartKind, mass: FloatArray, accent: FloatArray): FloatArray = when (kind) {
         PartKind.BODY -> mass        // Плащ темнее корпуса: иначе фигура читается одной капсулой.
         PartKind.CLOAK -> mass.copyOf().also { it[0] *= 0.72f; it[1] *= 0.72f; it[2] *= 0.78f }
-        PartKind.METAL -> steel.copyOf().also { it[0] *= 0.82f; it[1] *= 0.86f; it[2] *= 0.95f }
+        // Сталь не темнится: на тёмной арене иначе меч и доспех сливаются с
+        // массой. Объём ей даёт блик в шейдере, а не затемнение основы.
+        PartKind.METAL -> steel.copyOf()
         PartKind.GOLD -> gold
         PartKind.ACCENT -> accent
     }

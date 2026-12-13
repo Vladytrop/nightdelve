@@ -3,146 +3,19 @@ package com.game.nightdelve.ui.render
 import org.joml.Matrix4f
 import org.joml.Quaternionf
 import org.joml.Vector3f
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Меш в интерливенном виде: шесть float на вершину — позиция и нормаль.
- * Цвет задаётся юниформой при отрисовке, а не вершиной: деталей мало, и так
- * одну и ту же геометрию можно перекрашивать под стихию.
+ * Скелет и части фигур.
+ *
+ * <p>Соглашение о координатах авторской позы: фигура стоит в начале координат,
+ * растёт по `Y`, смотрит в `+X`, вбок — `Z`. Сторона, обращённая к зрителю,
+ * задаётся поворотом всей фигуры при отрисовке, а не зеркалированием мешей.
+ *
+ * <p>Индексы костей 0, 1 и 2 у всех фигур означают одно и то же: корень
+ * (таз или тело), корпус и голова. На этом держится общий клип смерти: он
+ * кланяется и роняет голову, не зная, кто именно умирает.
  */
-internal class Mesh(val data: FloatArray) {
-    val vertices: Int get() = data.size / 6
-}
-
-/** Сборщик треугольников: плоскости и боковины примитивов. */
-private class Builder {
-    private val out = ArrayList<Float>(2048)
-
-    fun tri(a: Vector3f, b: Vector3f, c: Vector3f, n: Vector3f) {
-        for (v in arrayOf(a, b, c)) {
-            out.add(v.x); out.add(v.y); out.add(v.z)
-            out.add(n.x); out.add(n.y); out.add(n.z)
-        }
-    }
-
-    fun quad(a: Vector3f, b: Vector3f, c: Vector3f, d: Vector3f, n: Vector3f) {
-        tri(a, b, c, n)
-        tri(a, c, d, n)
-    }
-
-    fun build(): Mesh = Mesh(out.toFloatArray())
-}
-
-/**
- * Примитивы фигур. Всё строится вокруг начала координат, ось Y — вверх,
- * потому что так проще вешать части на кости: смещение задаётся в кости,
- * а не в самой геометрии.
- */
-internal object Prims {
-
-    /** Усечённый конус по оси Y: им собраны корпус, конечности, клинок. */
-    fun frustum(rBottom: Float, rTop: Float, height: Float, segments: Int = 12): Mesh {
-        val b = Builder()
-        val half = height / 2f
-        val step = (Math.PI * 2 / segments).toFloat()
-
-        for (i in 0 until segments) {
-            val a0 = i * step
-            val a1 = (i + 1) * step
-            val x0 = cos(a0); val z0 = sin(a0)
-            val x1 = cos(a1); val z1 = sin(a1)
-
-            val p00 = Vector3f(x0 * rBottom, -half, z0 * rBottom)
-            val p01 = Vector3f(x1 * rBottom, -half, z1 * rBottom)
-            val p10 = Vector3f(x0 * rTop, half, z0 * rTop)
-            val p11 = Vector3f(x1 * rTop, half, z1 * rTop)
-
-            // Нормаль боковины: радиальная плюс наклон от разницы радиусов.
-            val slope = (rBottom - rTop) / height.coerceAtLeast(0.0001f)
-            val nx = (x0 + x1) / 2f
-            val nz = (z0 + z1) / 2f
-            val n = Vector3f(nx, slope, nz).normalize()
-
-            b.quad(p00, p01, p11, p10, n)
-
-            // Крышки: без них фигура на просвет выглядит полой трубкой.
-            val bottomNormal = Vector3f(0f, -1f, 0f)
-            b.tri(Vector3f(0f, -half, 0f), p01, p00, bottomNormal)
-            val topNormal = Vector3f(0f, 1f, 0f)
-            b.tri(Vector3f(0f, half, 0f), p10, p11, topNormal)
-        }
-        return b.build()
-    }
-
-    fun box(width: Float, height: Float, depth: Float): Mesh {
-        val b = Builder()
-        val x = width / 2f
-        val y = height / 2f
-        val z = depth / 2f
-
-        fun face(
-            a: Vector3f, b2: Vector3f, c: Vector3f, d: Vector3f,
-            normal: Vector3f,
-        ) = b.quad(a, b2, c, d, normal)
-
-        face(
-            Vector3f(-x, -y, z), Vector3f(x, -y, z), Vector3f(x, y, z), Vector3f(-x, y, z),
-            Vector3f(0f, 0f, 1f),
-        )
-        face(
-            Vector3f(x, -y, -z), Vector3f(-x, -y, -z), Vector3f(-x, y, -z), Vector3f(x, y, -z),
-            Vector3f(0f, 0f, -1f),
-        )
-        face(
-            Vector3f(x, -y, z), Vector3f(x, -y, -z), Vector3f(x, y, -z), Vector3f(x, y, z),
-            Vector3f(1f, 0f, 0f),
-        )
-        face(
-            Vector3f(-x, -y, -z), Vector3f(-x, -y, z), Vector3f(-x, y, z), Vector3f(-x, y, -z),
-            Vector3f(-1f, 0f, 0f),
-        )
-        face(
-            Vector3f(-x, y, z), Vector3f(x, y, z), Vector3f(x, y, -z), Vector3f(-x, y, -z),
-            Vector3f(0f, 1f, 0f),
-        )
-        face(
-            Vector3f(-x, -y, -z), Vector3f(x, -y, -z), Vector3f(x, -y, z), Vector3f(-x, -y, z),
-            Vector3f(0f, -1f, 0f),
-        )
-        return b.build()
-    }
-
-    /** Шар низкой плотности: голова, ядро вихря, суставы. */
-    fun sphere(radius: Float, segments: Int = 12, rings: Int = 8): Mesh {
-        val b = Builder()
-        val start = Math.PI.toFloat() / 2f
-        val ringStep = Math.PI.toFloat() / rings
-        val segStep = (Math.PI * 2 / segments).toFloat()
-
-        fun point(ring: Int, seg: Int): Vector3f {
-            val phi = start - ring * ringStep
-            val theta = seg * segStep
-            return Vector3f(
-                radius * cos(phi) * cos(theta),
-                radius * sin(phi),
-                radius * cos(phi) * sin(theta),
-            )
-        }
-
-        for (ring in 0 until rings) {
-            for (seg in 0 until segments) {
-                val p00 = point(ring, seg)
-                val p01 = point(ring, seg + 1)
-                val p10 = point(ring + 1, seg)
-                val p11 = point(ring + 1, seg + 1)
-                val n = Vector3f(p00).add(p01).add(p10).add(p11).normalize()
-                b.quad(p00, p01, p11, p10, n)
-            }
-        }
-        return b.build()
-    }
-}
 
 /** Кость: смещение от родителя и поворот покоя. Индекс родителя `-1` — корень. */
 internal class Bone(val parent: Int, val pivot: Vector3f)
@@ -150,7 +23,25 @@ internal class Bone(val parent: Int, val pivot: Vector3f)
 internal class Skeleton(val bones: List<Bone>) {
     init {
         require(bones.firstOrNull()?.parent == -1) { "первая кость должна быть корнем" }
+        bones.forEachIndexed { index, bone ->
+            require(bone.parent < index) { "родитель кости $index должен быть раньше неё" }
+        }
     }
+
+    /**
+     * Смещение от сустава [parent] до сустава [child]. По нему строится
+     * геометрия конечности: длина и направление берутся из скелета, поэтому
+     * рука или лапа не может оторваться от сустава.
+     */
+    fun joint(parent: Int, child: Int): Vector3f {
+        require(bones[child].parent == parent) {
+            "кость $child не дочерняя к $parent"
+        }
+        return bones[child].pivot
+    }
+
+    /** Дочерние кости: нужны проверкам, что у каждой конечности есть цель. */
+    fun children(parent: Int): List<Int> = bones.indices.filter { bones[it].parent == parent }
 }
 
 /**
@@ -214,3 +105,45 @@ internal fun skeletonWorld(skeleton: Skeleton, pose: Array<Quaternionf>): Array<
 
 /** Сколько костей в скелете: по нему готовятся массивы поз. */
 internal fun Skeleton.poseSize(): Int = bones.size
+
+/** Мировая матрица кости в позе: по ней проверяют, куда ушла кисть. */
+internal fun boneWorld(mannequin: Mannequin, bone: Int, pose: Array<Quaternionf>): Matrix4f =
+    skeletonWorld(mannequin.skeleton, pose)[bone]
+
+/**
+ * Самая низкая точка фигуры в позе, в метрах от пола.
+ *
+ * <p>Нужна проверкам: ноги обязаны стоять на полу, а не висеть над ним и не
+ * проваливаться сквозь. Считается по вершинам всех частей, а не по суставам:
+ * у сапога и лапы есть толщина, и именно она касается пола. Позу передают
+ * явно — в позе покоя меч висит вниз, и по ней о стойке ничего не понять.
+ */
+internal fun worldMinY(mannequin: Mannequin, pose: Array<Quaternionf>): Float {
+    val bones = skeletonWorld(mannequin.skeleton, pose)
+    var min = Float.MAX_VALUE
+    for (part in mannequin.parts) {
+        val model = Matrix4f(bones[part.bone])
+            .translate(part.offset)
+            .rotate(part.rest)
+            .scale(part.scale)
+        val data = part.mesh.data
+        var i = 0
+        while (i < data.size) {
+            val y = model.transformPosition(Vector3f(data[i], data[i + 1], data[i + 2])).y
+            if (y < min) min = y
+            i += 6
+        }
+    }
+    return min
+}
+
+
+/**
+ * Поворот, который переводит `+Y` в направление [dir]. Нужен, чтобы повесить
+ * трубку вдоль кости: геометрия рисуется вдоль `Y`, а лежит вдоль сустава.
+ */
+internal fun rotationY(dir: Vector3f): Quaternionf {
+    val length = sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z)
+    if (length < 1e-6f) return Quaternionf()
+    return Quaternionf().rotationTo(Vector3f(0f, 1f, 0f), Vector3f(dir).div(length))
+}

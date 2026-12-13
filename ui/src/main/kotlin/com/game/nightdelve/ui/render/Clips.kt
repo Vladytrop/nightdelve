@@ -59,10 +59,28 @@ internal object AttackTiming {
         val contact = attackAt + hitAtMs(speed)
         return if (clock in contact..(contact + hitStopMs(speed))) contact else clock
     }
+
+    /**
+     * Шаг фигуры в ударе, метры вперёд по её оси.
+     *
+     * <p>Без шага выпад читается замахом рукой на месте: клинок достаёт, а тело
+     * стоит. Шаг считается той же функцией фазы, поэтому на 4× он так же
+     * короток, как и клип.
+     */
+    fun lunge(phase: Float): Float = when {
+        phase <= 0f -> 0f
+        phase < 0.334f -> -0.04f * easeOut(phase / 0.334f)
+        phase < 0.572f -> lerp(-0.04f, 0.16f, easeOut((phase - 0.334f) / 0.238f))
+        phase < 0.714f -> 0.16f
+        else -> lerp(0.16f, 0f, easeOut((phase - 0.714f) / 0.286f))
+    }
 }
 
 /** Плавное торможение: выпад должен долетать, а не ползти равномерно. */
 private fun easeOut(t: Float): Float = 1f - (1f - t) * (1f - t)
+
+/** Разгон удара: замах медленный, а само движение резкое. */
+private fun easeIn(t: Float): Float = t * t
 
 /**
  * Поза фигуры на момент [clock].
@@ -100,63 +118,84 @@ internal fun poseFor(
     return pose
 }
 
-/** Герой: капюшон и клинок. Удар — замах правой рукой и поворот корпуса. */
+/**
+ * Герой: меч в правой руке. Удар — подъём клинка над головой и рубящий спуск
+ * вперёд, к противнику.
+ *
+ * <p>Угол кисти задан не «на глаз»: меч лежит вдоль предплечья, поэтому сумма
+ * поворотов плеча, локтя и кисти — это и есть направление клинка. В покое она
+ * около 1.4 рад (меч смотрит вперёд на уровне пояса), в замахе — 2.35 (клинок
+ * над головой), на контакте — 1.4 (клинок идёт вперёд в грудь противника).
+ */
 private fun heroPose(pose: Array<Quaternionf>, breath: Float, phase: Float, attacking: Boolean) {
     var shoulder = 0.05f
-    var elbow = 0.15f
-    var torso = 0f
-    var blade = -0.35f
+    var elbow = 1.35f
+    var wrist = 0.02f
+    var twist = 0f
+    var lean = 0f
 
     if (attacking) {
         when {
-            // Замах: рука уходит назад, корпус разворачивается против удара.
+            // Замах: локоть поднимает кисть, корпус отворачивает правое плечо.
             phase < 0.334f -> {
                 val t = easeOut(phase / 0.334f)
-                shoulder = lerp(0.05f, -1.75f, t)
-                elbow = lerp(0.15f, -0.25f, t)
-                torso = lerp(0f, -0.38f, t)
-                blade = lerp(-0.35f, -0.95f, t)
+                shoulder = lerp(0.05f, 0.25f, t)
+                elbow = lerp(1.35f, 1.75f, t)
+                wrist = lerp(0.02f, 0.35f, t)
+                twist = lerp(0f, -0.42f, t)
+                lean = lerp(0f, 0.10f, t)
             }
-            // Выпад: рука проходит вперёд, корпус доворачивается.
+            // Выпад: корпус доворачивается, рука распрямляется вперёд.
             phase < 0.572f -> {
-                val t = easeOut((phase - 0.334f) / 0.238f)
-                shoulder = lerp(-1.75f, 1.30f, t)
-                elbow = lerp(-0.25f, 0.10f, t)
-                torso = lerp(-0.38f, 0.42f, t)
-                blade = lerp(-0.95f, 0.15f, t)
+                val t = easeIn((phase - 0.334f) / 0.238f)
+                shoulder = lerp(0.25f, 1.30f, t)
+                elbow = lerp(1.75f, 0.30f, t)
+                wrist = lerp(0.35f, -0.20f, t)
+                twist = lerp(-0.42f, 0.38f, t)
+                lean = lerp(0.10f, -0.16f, t)
             }
             // Контакт: поза держится, иначе удар «пролетает» незамеченным.
             phase < 0.714f -> {
                 shoulder = 1.30f
-                elbow = 0.10f
-                torso = 0.42f
-                blade = 0.15f
+                elbow = 0.30f
+                wrist = -0.20f
+                twist = 0.38f
+                lean = -0.16f
             }
             else -> {
                 val t = easeOut((phase - 0.714f) / 0.286f)
                 shoulder = lerp(1.30f, 0.05f, t)
-                elbow = lerp(0.10f, 0.15f, t)
-                torso = lerp(0.42f, 0f, t)
-                blade = lerp(0.15f, -0.35f, t)
+                elbow = lerp(0.30f, 1.35f, t)
+                wrist = lerp(-0.20f, 0.02f, t)
+                twist = lerp(0.38f, 0f, t)
+                lean = lerp(-0.16f, 0f, t)
             }
         }
     }
 
-    pose[0] = euler(x = 0f, y = 0f, z = breath * 0.006f)
-    pose[1] = euler(x = 0.02f + breath * 0.012f, y = torso, z = 0f)
-    pose[2] = euler(x = -0.02f - breath * 0.008f, y = -torso * 0.4f, z = 0f)
-    pose[3] = euler(z = shoulder)
-    pose[4] = euler(z = elbow)
-    pose[5] = euler(z = -0.05f - breath * 0.02f)
-    pose[6] = euler(z = 0.15f)
-    pose[7] = euler(z = -0.04f)
-    pose[8] = euler(z = 0.06f)
-    pose[9] = euler(z = 0.04f)
-    pose[10] = euler(z = -0.06f)
-    pose[11] = euler(z = blade)
+    pose[Hero.PELVIS] = euler(z = breath * 0.006f)
+    pose[Hero.SPINE] = euler(x = breath * 0.010f, y = twist, z = lean)
+    pose[Hero.HEAD] = euler(y = -twist * 0.45f, z = -lean * 0.5f)
+    pose[Hero.SHOULDER_R] = euler(z = shoulder)
+    pose[Hero.ELBOW_R] = euler(z = elbow)
+    pose[Hero.WRIST_R] = euler(z = wrist)
+    // Левая рука придерживает равновесие: уходит назад, когда правая бьёт.
+    pose[Hero.SHOULDER_L] = euler(z = 0.18f - twist * 0.25f)
+    pose[Hero.ELBOW_L] = euler(z = 0.30f)
+    pose[Hero.WRIST_L] = euler(z = -0.10f)
+    pose[Hero.HIP_R] = euler(z = 0.02f)
+    pose[Hero.KNEE_R] = euler(z = -0.04f)
+    pose[Hero.ANKLE_R] = euler(z = 0.02f)
+    pose[Hero.HIP_L] = euler(z = -0.02f)
+    pose[Hero.KNEE_L] = euler(z = -0.04f)
+    pose[Hero.ANKLE_L] = euler(z = 0.02f)
+    pose[Hero.CAPE] = euler(x = 0.05f + breath * 0.02f - lean * 0.6f)
 }
 
-/** Ползун: низкий и злой. Удар — наскок корпусом, лапы перебирают. */
+/**
+ * Ползун: низкий и злой. Удар — наскок и укус головой, лапы перебирают
+ * волной: соседние лапы идут с разной фазой, иначе ползун шагает строем.
+ */
 private fun crawlerPose(
     pose: Array<Quaternionf>,
     clock: Long,
@@ -164,69 +203,116 @@ private fun crawlerPose(
     phase: Float,
     attacking: Boolean,
 ) {
-    var lunge = 0f
-    var head = 0f
+    var dip = 0f
     if (attacking) {
-        lunge = when {
-            phase < 0.334f -> -0.22f * easeOut(phase / 0.334f)
-            phase < 0.572f -> lerp(-0.22f, 0.30f, easeOut((phase - 0.334f) / 0.238f))
-            phase < 0.714f -> 0.30f
-            else -> lerp(0.30f, 0f, easeOut((phase - 0.714f) / 0.286f))
+        dip = when {
+            phase < 0.334f -> 0.12f * easeOut(phase / 0.334f)
+            phase < 0.572f -> lerp(0.12f, -0.38f, easeIn((phase - 0.334f) / 0.238f))
+            phase < 0.714f -> -0.38f
+            else -> lerp(-0.38f, 0f, easeOut((phase - 0.714f) / 0.286f))
         }
-        head = lunge * 0.8f
     }
 
-    pose[0] = euler(z = lunge * 0.5f + breath * 0.004f)
-    pose[1] = euler(z = head)
-    // Лапы: каждая пара в своей фазе, иначе ползун идёт строем.
-    var i = 2
-    var legIndex = 0
-    while (i + 1 < pose.size) {
-        val wave = sin(clock / 260.0 + legIndex * 1.1).toFloat()
-        pose[i] = euler(z = wave * 0.16f + lunge * 0.3f)
-        pose[i + 1] = euler(z = -wave * 0.22f + lunge * 0.4f)
-        i += 2
-        legIndex += 1
+    pose[Crawler.BODY] = euler(z = breath * 0.010f + dip * 0.18f)
+    pose[Crawler.NECK] = euler(z = -0.04f + dip * 0.55f)
+    pose[Crawler.HEAD] = euler(z = -0.02f + dip * 0.45f)
+
+    for (leg in 0 until Crawler.LEGS) {
+        val bone = Crawler.FIRST_LEG + leg * Crawler.LEG_BONES
+        val wave = sin(clock / 240.0 + leg * 0.9).toFloat()
+        // В ударе лапы упираются: бедро отводится назад, голень держит.
+        val brace = -dip * (if (leg % 2 == 0) 0.35f else 0.20f)
+        pose[bone] = euler(y = wave * 0.14f + brace)
+        pose[bone + 1] = euler(y = -wave * 0.18f - brace)
+        pose[bone + 2] = euler(y = wave * 0.08f)
     }
 }
 
-/** Страж: копьё опускается сверху. Тяжело, с большим замахом. */
+/**
+ * Страж: копьё идёт вперёд по прямой. Замах отводит руку и поднимает пятку,
+ * выпад выравнивает копьё в грудь противника.
+ *
+ * <p>Щит на левой руке не должен кувыркаться: кисть гасит повороты плеча и
+ * локтя, поэтому щит всю дорогу смотрит вперёд.
+ */
 private fun wardenPose(pose: Array<Quaternionf>, breath: Float, phase: Float, attacking: Boolean) {
-    var arm = -0.15f
-    var torso = 0f
+    var shoulder = 0.10f
+    var elbow = 0.28f
+    var wrist = 0f
+    var guard = 0.42f
+    var guardElbow = 0.68f
+    var twist = 0f
+    var lean = 0f
+
     if (attacking) {
         when {
             phase < 0.334f -> {
                 val t = easeOut(phase / 0.334f)
-                arm = lerp(-0.15f, -1.15f, t)
-                torso = lerp(0f, -0.20f, t)
+                shoulder = lerp(0.10f, -0.35f, t)
+                elbow = lerp(0.28f, 0.45f, t)
+                wrist = lerp(0f, 0.55f, t)
+                guard = lerp(0.42f, 0.24f, t)
+                guardElbow = lerp(0.68f, 0.86f, t)
+                twist = lerp(0f, -0.24f, t)
+                lean = lerp(0f, 0.08f, t)
             }
             phase < 0.572f -> {
-                val t = easeOut((phase - 0.334f) / 0.238f)
-                arm = lerp(-1.15f, 0.85f, t)
-                torso = lerp(-0.20f, 0.25f, t)
+                val t = easeIn((phase - 0.334f) / 0.238f)
+                shoulder = lerp(-0.35f, 1.20f, t)
+                elbow = lerp(0.45f, 0.10f, t)
+                wrist = lerp(0.55f, -1.62f, t)
+                guard = lerp(0.24f, 0.72f, t)
+                guardElbow = lerp(0.86f, 0.55f, t)
+                twist = lerp(-0.24f, 0.26f, t)
+                lean = lerp(0.08f, -0.14f, t)
             }
             phase < 0.714f -> {
-                arm = 0.85f
-                torso = 0.25f
+                shoulder = 1.20f
+                elbow = 0.10f
+                wrist = -1.62f
+                guard = 0.72f
+                guardElbow = 0.55f
+                twist = 0.26f
+                lean = -0.14f
             }
             else -> {
                 val t = easeOut((phase - 0.714f) / 0.286f)
-                arm = lerp(0.85f, -0.15f, t)
-                torso = lerp(0.25f, 0f, t)
+                shoulder = lerp(1.20f, 0.10f, t)
+                elbow = lerp(0.10f, 0.28f, t)
+                wrist = lerp(-1.62f, 0f, t)
+                guard = lerp(0.72f, 0.42f, t)
+                guardElbow = lerp(0.55f, 0.68f, t)
+                twist = lerp(0.26f, 0f, t)
+                lean = lerp(-0.14f, 0f, t)
             }
         }
     }
-    pose[0] = euler(z = breath * 0.005f)
-    pose[1] = euler(y = torso, z = breath * 0.008f)
-    pose[2] = euler(y = -torso * 0.5f)
-    pose[3] = euler(z = -0.10f)
-    pose[4] = euler(z = arm)
-    pose[5] = euler(z = 0.03f)
-    pose[6] = euler(z = -0.03f)
+
+    pose[Warden.PELVIS] = euler(z = breath * 0.005f)
+    pose[Warden.SPINE] = euler(y = twist, z = lean + breath * 0.006f)
+    pose[Warden.HEAD] = euler(y = -twist * 0.5f, z = -lean * 0.4f)
+    pose[Warden.SHOULDER_R] = euler(z = shoulder)
+    pose[Warden.ELBOW_R] = euler(z = elbow)
+    pose[Warden.WRIST_R] = euler(z = wrist)
+    pose[Warden.SHOULDER_L] = euler(z = guard)
+    pose[Warden.ELBOW_L] = euler(z = guardElbow)
+    pose[Warden.WRIST_L] = euler(z = -(guard + guardElbow))
+    pose[Warden.HIP_R] = euler(z = 0.03f)
+    pose[Warden.KNEE_R] = euler(z = -0.05f)
+    pose[Warden.ANKLE_R] = euler(z = 0.02f)
+    pose[Warden.HIP_L] = euler(z = -0.03f)
+    pose[Warden.KNEE_L] = euler(z = -0.05f)
+    pose[Warden.ANKLE_L] = euler(z = 0.02f)
+    pose[Warden.CAPE] = euler(x = 0.04f - lean * 0.5f)
 }
 
-/** Вихрь: вращается вокруг своей оси, удар — разворот серпа. */
+/**
+ * Вихрь: ядро стоит, щупальца идут волной по кругу.
+ *
+ * <p>Корень почти не поворачивается — фигура не должна читаться вертушкой.
+ * Движение делают щупальца: у каждого своя фаза, соседние отстают, и вместе
+ * получается бегущая по спирали волна.
+ */
 private fun wispPose(
     pose: Array<Quaternionf>,
     clock: Long,
@@ -234,20 +320,37 @@ private fun wispPose(
     phase: Float,
     attacking: Boolean,
 ) {
-    val spin = (clock / 1400.0).toFloat()
-    var sweep = 0f
+    var surge = 0f
     if (attacking) {
-        sweep = when {
-            phase < 0.334f -> -0.7f * easeOut(phase / 0.334f)
-            phase < 0.572f -> lerp(-0.7f, 1.9f, easeOut((phase - 0.334f) / 0.238f))
-            phase < 0.714f -> 1.9f
-            else -> lerp(1.9f, 0f, easeOut((phase - 0.714f) / 0.286f))
+        surge = when {
+            phase < 0.334f -> -0.5f * easeOut(phase / 0.334f)
+            phase < 0.572f -> lerp(-0.5f, 1.0f, easeOut((phase - 0.334f) / 0.238f))
+            phase < 0.714f -> 1.0f
+            else -> lerp(1.0f, 0f, easeOut((phase - 0.714f) / 0.286f))
         }
     }
-    pose[0] = euler(y = spin, z = breath * 0.03f)
-    pose[1] = euler(y = spin * 0.6f, z = sweep)
-    pose[2] = euler(z = sweep * 0.5f + breath * 0.1f)
-    pose[3] = euler(z = -sweep * 0.4f - breath * 0.1f)
+
+    pose[Wisp.ROOT] = euler(
+        y = 0.05f * sin(clock / 900.0).toFloat(),
+        z = breath * 0.02f,
+    )
+    pose[Wisp.CORE] = euler(x = breath * 0.01f)
+
+    for (index in 0 until Wisp.TENDRILS) {
+        val bone = Wisp.FIRST_TENDRIL + index * Wisp.TENDRIL_BONES
+        val wave = sin(clock / 260.0 + index * 1.05).toFloat()
+        val lag = sin(clock / 260.0 + index * 1.05 - 0.9).toFloat()
+        pose[bone] = euler(
+            x = wave * 0.20f,
+            y = wave * 0.45f,
+            z = surge * 0.55f,
+        )
+        pose[bone + 1] = euler(
+            x = lag * 0.35f,
+            y = lag * 0.30f,
+            z = surge * 0.35f,
+        )
+    }
 }
 
 /**

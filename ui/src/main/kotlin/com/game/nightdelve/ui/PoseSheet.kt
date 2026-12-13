@@ -35,8 +35,14 @@ import com.game.nightdelve.ui.render.SceneState
 internal fun PoseSheet() {
     val arena = remember { GlArena() }
     var clock by remember { mutableStateOf(0L) }
-    // Режим задаётся значением флага: `1` — фазы удара, `death` — фазы падения.
-    val deaths = remember { System.getenv("NIGHTDELVE_POSES") == "death" }
+    // Режим задаётся значением флага: `1` — фазы удара, `death` — фазы
+    // падения, `figures` — лист всех фигур в стойке.
+    val mode = remember { System.getenv("NIGHTDELVE_POSES") }
+    val deaths = mode == "death"
+    val focus = remember {
+        mode?.takeIf { it.lowercase() in setOf("hero", "crawler", "warden", "wisp") } ?: ""
+    }
+    val figures = mode == "figures" || focus.isNotEmpty()
 
     LaunchedEffect(arena) {
         arena.start()
@@ -57,8 +63,10 @@ internal fun PoseSheet() {
         enemyAccent = elementColor(Element.FIRE).toArgb(),
         heroMass = heroMass().toArgb(),
         enemyMass = elementMass(Element.FIRE).toArgb(),
-        poseStrip = !deaths,
+        poseStrip = !deaths && !figures,
         deathStrip = deaths,
+        figureStrip = figures,
+        figureFocus = focus,
     )
 
     Box(
@@ -81,7 +89,12 @@ internal fun PoseSheet() {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
-                contentDescription = if (deaths) "Фазы падения" else "Фазы удара",
+                contentDescription = when {
+                    deaths -> "Фазы падения"
+                    focus.isNotEmpty() -> "Фигура $focus"
+                    figures -> "Лист фигур"
+                    else -> "Фазы удара"
+                },
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize(),
             )

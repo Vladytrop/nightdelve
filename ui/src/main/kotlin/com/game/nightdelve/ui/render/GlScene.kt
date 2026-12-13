@@ -136,6 +136,10 @@ internal data class SceneState(
     val poseStrip: Boolean = false,
     /** Полоса фаз падения вместо боя: инструмент проверки смерти (T101). */
     val deathStrip: Boolean = false,
+    /** Лист всех фигур вместо боя: инструмент проверки моделей. */
+    val figureStrip: Boolean = false,
+    /** Какая фигура на листе: `""` — все, иначе `hero`, `crawler`, `warden`, `wisp`. */
+    val figureFocus: String = "",
 ) {
     /** Состояние без удара: стойка. Нужно экранам и тестам, а не бою. */
     companion object
@@ -328,6 +332,8 @@ private class Renderer {
         val zoom = when {
             state.poseStrip -> 2.6f
             state.deathStrip -> 2.1f
+            state.figureFocus.isNotEmpty() -> 0.62f
+            state.figureStrip -> 1.6f
             else -> 1f
         }
         val viewProj = camera(aspect, zoom)
@@ -351,19 +357,36 @@ private class Renderer {
             drawDeathStrip(state, viewProj)
             return readPixels(width, height)
         }
+        if (state.figureStrip) {
+            drawFigureStrip(state, viewProj)
+            return readPixels(width, height)
+        }
 
         val hero = Figures3d.hero()
         val enemy = Figures3d.enemy(state.enemyId)
+        val heroFacing = Math.PI.toFloat()
+        val enemyFacing = 0f
+        val heroStep = lungeShift(state, state.heroAttackAt)
+        val enemyStep = lungeShift(state, state.enemyAttackAt)
 
         // Контактная тень: без неё фигура висит над полом — самый заметный
         // признак «наклейки», даже когда тело объёмное.
-        drawContactShadow(viewProj, Vector3f(HERO_X, 0f, 0f), 0.95f, 0.55f, 0.60f)
-        drawContactShadow(viewProj, Vector3f(ENEMY_X, 0f, 0f), 1.15f, 0.65f, 0.66f)
+        drawContactShadow(
+            viewProj,
+            Vector3f(HERO_X - heroStep, 0f, 0f), 0.65f, 0.55f, 0.60f,
+        )
+        drawContactShadow(
+            viewProj,
+            Vector3f(ENEMY_X + enemyStep, 0f, 0f), 0.95f, 0.65f, 0.66f,
+        )
 
         drawFigure(
             hero, state, viewProj,
             base = Vector3f(HERO_X, 0f, 0f),
-            facing = 0f,
+            // Герой смотрит в -X: в этом кадре -X — сторона врага. Без
+            // разворота он замахивался и бил от противника.
+            facing = heroFacing,
+            lunge = heroStep,
             rim = Palette3d.fromArgb(state.heroRim),
             mass = Palette3d.fromArgb(state.heroMass),
             accent = Palette3d.fromArgb(state.heroAccent),
@@ -376,9 +399,9 @@ private class Renderer {
         drawFigure(
             enemy, state, viewProj,
             base = Vector3f(ENEMY_X, 0f, 0f),
-            // Фигуры стоят по сторонам, как в 2D-арене, и смотрят в камеру:
-            // разворот на 180° уводил голову ползуна от героя.
-            facing = 0f,
+            // Враг смотрит в +X — к герою: авторская поза уже направлена туда.
+            facing = enemyFacing,
+            lunge = enemyStep,
             rim = Palette3d.fromArgb(state.enemyRim),
             mass = Palette3d.fromArgb(state.enemyMass),
             accent = Palette3d.fromArgb(state.enemyAccent),
@@ -400,8 +423,10 @@ private class Renderer {
      */
     private fun drawPoseStrip(state: SceneState, viewProj: Matrix4f) {
         val phases = listOf(0f, 0.18f, 0.40f, 0.55f, 0.70f, 0.88f)
-        val start = -2.5f
-        val step = 1.0f
+        // Кадр шире боя, поэтому фигуры идут слева направо: +X на экране —
+        // левая сторона, значит ряд начинается с большего X и шагает в минус.
+        val start = 2.9f
+        val step = -1.25f
         phases.forEachIndexed { index, phase ->
             val attackAt = state.clock
             val clock = attackAt + (AttackTiming.TOTAL_MS * phase).toLong()
@@ -433,8 +458,8 @@ private class Renderer {
         // а четыре ряда в глубину сливаются — камера смотрит сверху.
         val deaths = listOf(Figures3d.hero(), Figures3d.enemy(""))
 
-        val start = -2.6f
-        val step = 1.3f
+        val start = 2.6f
+        val step = -1.3f
         deaths.forEachIndexed { row, mannequin ->
             val z = (row - 0.5f) * 2.6f
             steps.forEachIndexed { index, fraction ->
@@ -456,6 +481,56 @@ private class Renderer {
                 )
             }
         }
+    }
+
+    /**
+     * Лист всех фигур в стойке: герой, ползун, страж и вихрь в одном кадре.
+     * Нужен, чтобы сверить силуэты и материалы, не собирая бой под каждого
+     * врага.
+     */
+    private fun drawFigureStrip(state: SceneState, viewProj: Matrix4f) {
+        val focus = state.figureFocus.lowercase()
+        val figures = if (focus.isEmpty()) Figures3d.all()
+        else Figures3d.all().filter { it.kind.name.lowercase() == focus }
+        if (figures.isEmpty()) return
+        // Слева направо: +X на экране — левая сторона.
+        val start = 2.1f
+        val step = -1.40f
+        // Одна фигура — крупно по центру: по общему листу мелкие детали
+        // (проём капюшона, крепление лапы) не разобрать.
+        val single = figures.size == 1
+        figures.forEachIndexed { index, mannequin ->
+            val hero = mannequin.kind == FigureKind.HERO
+            val base = if (single) Vector3f(0f, 0f, 0f)
+            else Vector3f(start + step * index, 0f, 0f)
+            drawContactShadow(viewProj, Vector3f(base.x + 0.2f, 0f, 0.12f), 0.55f, 0.42f, 0.45f)
+            drawFigure(
+                mannequin,
+                state,
+                viewProj,
+                base = base,
+                // Разворот к зрителю: оружие в ближней руке, иначе оно за торсом.
+                facing = Math.PI.toFloat(),
+                rim = Palette3d.fromArgb(if (hero) state.heroRim else state.enemyRim),
+                mass = Palette3d.fromArgb(if (hero) state.heroMass else state.enemyMass),
+                accent = Palette3d.fromArgb(if (hero) state.heroAccent else state.enemyAccent),
+                attackAt = 0L,
+                dead = false,
+                flash = 0f,
+            )
+        }
+    }
+
+    /**
+     * Насколько фигура шагнула вперёд в текущем ударе, метры.
+     *
+     * <p>Считается по тем же часам, что и поза, поэтому шаг стоит на контакте
+     * и возвращается вместе с клипом, а на 4× так же короток.
+     */
+    private fun lungeShift(state: SceneState, attackAt: Long): Float {
+        if (attackAt <= 0L) return 0f
+        val clock = AttackTiming.poseClock(state.clock, attackAt, state.speed)
+        return AttackTiming.lunge(AttackTiming.phase(clock, attackAt, state.speed))
     }
 
     private fun drawFloor(viewProj: Matrix4f) {
@@ -528,6 +603,7 @@ private class Renderer {
         flash: Float,
         deadAt: Long = 0L,
         speed: Int = 1,
+        lunge: Float = 0f,
     ) {
         val parts = figures[mannequin] ?: return
         val pose = poseFor(
@@ -557,7 +633,12 @@ private class Renderer {
         for (part in parts) {
             val model = Matrix4f()
                 .translate(base)
+                .scale(FIGURE_SCALE)
                 .rotateY(facing)
+
+            // Шаг удара: смещение вдоль своей оси, то есть в сторону
+            // противника. Без него выпад читается замахом на месте.
+            if (lunge != 0f) model.translate(lunge, 0f, 0f)
 
             // Падение: наклон всей фигуры вокруг ступней. Опорная точка —
             // уровень пола, поэтому тело оседает, а не вращается в воздухе
@@ -584,6 +665,11 @@ private class Renderer {
             lit.mat3("uNormalMat", normalMatArr)
 
             lit.vec3("uColor", Palette3d.material(part.kind, bodyMass, accent))
+            // Блик только у металла: матовую массу он превращает в пластик.
+            lit.float(
+                "uSpec",
+                if (part.kind == PartKind.METAL || part.kind == PartKind.GOLD) 1f else 0f,
+            )
             glBindVertexArray(part.vao)
             glDrawArrays(GL_TRIANGLES, 0, part.vertices)
         }
@@ -756,17 +842,28 @@ private class Renderer {
 
     companion object {
         private const val FOV_DEG = 30.0
-        private const val FIGURE_HEIGHT = 2.0f
+        private const val FIGURE_HEIGHT = 1.75f
+
+        /**
+         * Общий масштаб фигур на арене.
+         *
+         * <p>Модели рисовались в полный человеческий рост, и на плане арены они
+         * занимали кадр целиком: замах меча уходил за кромку экрана. Масштаб
+         * задаётся здесь, а не в скелетах: клипы, тесты на пол и длины оружия
+         * остаются в прежних единицах, а уменьшается вся фигура целиком.
+         */
+        private const val FIGURE_SCALE = 0.86f
         /**
          * Стороны как в 2D-арене: герой слева, враг справа. Камера смотрит
          * с отрицательного Z, поэтому левее на экране оказывается +X.
+         * Стоят близко: клинок длиннее метра, на прежнем разбеге он не доставал.
          */
-        private const val HERO_X = 1.25f
-        private const val ENEMY_X = -1.25f
+        private const val HERO_X = 1.00f
+        private const val ENEMY_X = -1.00f
         /** Насколько фигура заваливается к концу падения, радианы. */
         private const val FALL_ANGLE = 1.35f
 
-        private val LOOK_AT = Vector3f(0f, 0.95f, 0f)
+        private val LOOK_AT = Vector3f(0f, 0.62f, 0f)
         private val EYE = Vector3f()
 
         private const val VERTEX_LIT = """
@@ -796,19 +893,28 @@ private class Renderer {
             uniform vec3 uRimColor;
             uniform float uRimStrength;
             uniform float uFlash;
+            uniform float uSpec;
             out vec4 outColor;
             void main() {
                 vec3 n = normalize(vNrm);
                 float diffuse = max(dot(n, uLightDir), 0.0);
                 // Полусфера: верх тела всегда чуть светлее низа, иначе тёмная
                 // масса сливается в одно пятно и объём не читается.
-                float ambient = 0.26 + 0.30 * (n.y * 0.5 + 0.5);
-                vec3 col = uColor * (ambient + diffuse * 1.15);
+                float ambient = 0.17 + 0.23 * (n.y * 0.5 + 0.5);
+                // Экспозиция ниже единицы: при 1.15+ сталь упиралась в белый,
+                // и фигура теряла и цвет, и объём — оставались плоские пятна.
+                vec3 col = uColor * (ambient + diffuse * 0.92);
                 vec3 view = normalize(uEye - vWorld);
-                float edge = pow(1.0 - max(dot(n, view), 0.0), 2.2);
+                // Блик металла: без него доспех и клинок читаются тканью.
+                vec3 halfDir = normalize(uLightDir + view);
+                float spec = pow(max(dot(n, halfDir), 0.0), 48.0);
+                col += vec3(0.92, 0.96, 1.0) * spec * uSpec * 0.95;
+                float edge = pow(1.0 - max(dot(n, view), 0.0), 2.4);
                 // Кромка живёт на освещённой стороне: это тот же свет, что в 2D.
-                col += uRimColor * edge * uRimStrength * (0.35 + 0.65 * diffuse);
+                col += uRimColor * edge * uRimStrength * (0.30 + 0.55 * diffuse);
                 col += uColor * uFlash * 0.55;
+                // Мягкая граница: без неё светлые части выжигаются в пятно.
+                col = col / (col + vec3(0.85)) * 1.55;
                 outColor = vec4(col, 1.0);
             }
         """
