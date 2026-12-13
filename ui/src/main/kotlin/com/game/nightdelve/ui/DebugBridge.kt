@@ -75,7 +75,15 @@ internal class DebugBridge(private val window: ComposeWindow) {
 
         val ok = onEdt {
             val target = mouseTarget() ?: return@onEdt false
-            val point = SwingUtilities.convertPoint(window.contentPane, x, y, target)
+            // Координаты приходят из кадра, а кадр снимается в физических
+            // пикселях: при масштабе Windows 125 % и выше он крупнее окна.
+            // AWT же ждёт логические пиксели — без пересчёта клик уезжает
+            // мимо цели. Масштаб берём из самого снимка, а не из DPI системы:
+            // важно ровно то, во сколько раз кадр больше окна.
+            val scale = captureScale()
+            val logicalX = (x / scale).toInt()
+            val logicalY = (y / scale).toInt()
+            val point = SwingUtilities.convertPoint(window.contentPane, logicalX, logicalY, target)
             val now = System.currentTimeMillis()
             target.dispatchEvent(MouseEvent(target, MouseEvent.MOUSE_MOVED, now, 0, point.x, point.y, 0, false))
             repeat(count) {
@@ -89,6 +97,18 @@ internal class DebugBridge(private val window: ComposeWindow) {
             true
         }
         return (if (ok) "clicked $x,$y" else "no compose component").toByteArray()
+    }
+
+    /**
+     * Во сколько раз кадр содержимого больше окна: 1.0 при 100 % DPI, 1.25,
+     * 1.5 и так далее при масштабе Windows. Если снимок не вышел, считаем
+     * масштаб единичным — клик отработает как при обычном DPI.
+     */
+    @OptIn(ComposeToolingApi::class)
+    private fun captureScale(): Float {
+        val image = window.captureContentToImage() ?: return 1f
+        val width = window.contentPane.width
+        return if (width > 0) image.width.toFloat() / width else 1f
     }
 
     /**
