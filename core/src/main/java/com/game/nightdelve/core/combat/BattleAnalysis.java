@@ -49,17 +49,20 @@ public record BattleAnalysis(
                     }
                 }
                 case DamageDealt hit -> {
-                    names.putIfAbsent(hit.techniqueId(), hit.techniqueId());
-                    damage.merge(hit.techniqueId(), hit.amount(), Integer::sum);
-                    if (hit.sourceId().equals(heroId)) {
+                    boolean byHero = hit.sourceId().equals(heroId);
+                    if (byHero) {
+                        // Разбор отвечает на вопрос «почему я проиграл», поэтому
+                        // урон врага в разбивку по техникам не попадает.
+                        names.putIfAbsent(hit.techniqueId(), hit.techniqueId());
+                        damage.merge(hit.techniqueId(), hit.amount(), Integer::sum);
                         dealt += hit.amount();
+                        if (hit.elementMultiplierPercent() == ADVANTAGE) {
+                            advantage++;
+                        } else if (hit.elementMultiplierPercent() == DISADVANTAGE) {
+                            disadvantage++;
+                        }
                     } else {
                         taken += hit.amount();
-                    }
-                    if (hit.elementMultiplierPercent() == ADVANTAGE) {
-                        advantage++;
-                    } else if (hit.elementMultiplierPercent() == DISADVANTAGE) {
-                        disadvantage++;
                     }
                 }
                 case Healed heal -> {
