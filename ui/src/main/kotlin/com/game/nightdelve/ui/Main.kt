@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +31,16 @@ fun main() = application {
         title = "Nightdelve — сборка и автобой",
         state = windowState,
     ) {
+        val bridge = remember { DebugBridge(window) }
+        LaunchedEffect(bridge) {
+            runCatching { bridge.startIfRequested() }
+                .onSuccess { url -> url?.let { println("Отладочный мост: $it") } }
+                .onFailure { println("Отладочный мост не поднялся: ${it.message}") }
+        }
+        DisposableEffect(bridge) {
+            onDispose { bridge.stop() }
+        }
+
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
         var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
         var charms by remember { mutableStateOf(content.charms().take(Loadout.CHARM_SLOTS)) }
