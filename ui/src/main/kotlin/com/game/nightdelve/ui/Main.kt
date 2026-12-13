@@ -1,0 +1,107 @@
+package com.game.nightdelve.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import com.game.nightdelve.core.combat.Loadout
+import com.game.nightdelve.core.content.ContentLoader
+import com.game.nightdelve.core.content.Technique
+import com.game.nightdelve.core.content.Charm
+
+fun main() = application {
+    val content = remember { ContentLoader().load() }
+    val windowState = rememberWindowState(width = 1120.dp, height = 840.dp)
+
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "Nightdelve — сборка и автобой",
+        state = windowState,
+    ) {
+        var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
+        var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
+        var charms by remember { mutableStateOf(content.charms().take(Loadout.CHARM_SLOTS)) }
+        var enemyId by remember { mutableStateOf(content.enemies().first().id()) }
+        var seedText by remember { mutableStateOf("1") }
+
+        fun start(config: RunConfig) {
+            screen = Screen.Battle(config, runBattle(content, config))
+        }
+
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                background = Palette.background,
+                surface = Palette.surface,
+                primary = Palette.gold,
+                onPrimary = Palette.background,
+                onBackground = Palette.text,
+                onSurface = Palette.text,
+            ),
+        ) {
+            Box(Modifier.fillMaxSize().background(Palette.background)) {
+                when (val current = screen) {
+                    Screen.Setup -> SetupScreen(
+                        content = content,
+                        selectedTechniques = techniques,
+                        selectedCharms = charms,
+                        enemyId = enemyId,
+                        seedText = seedText,
+                        onToggleTechnique = { technique: Technique ->
+                            techniques = if (techniques.any { it.id() == technique.id() }) {
+                                techniques.filterNot { it.id() == technique.id() }
+                            } else if (techniques.size < Loadout.TECHNIQUE_SLOTS) {
+                                techniques + technique
+                            } else {
+                                techniques
+                            }
+                        },
+                        onToggleCharm = { charm: Charm ->
+                            charms = if (charms.any { it.id() == charm.id() }) {
+                                charms.filterNot { it.id() == charm.id() }
+                            } else if (charms.size < Loadout.CHARM_SLOTS) {
+                                charms + charm
+                            } else {
+                                charms
+                            }
+                        },
+                        onEnemy = { enemyId = it },
+                        onSeed = { seedText = it.filter { ch -> ch.isDigit() || ch == '-' } },
+                        onStart = {
+                            val config = RunConfig(
+                                loadout = Loadout(techniques, charms),
+                                enemyId = enemyId,
+                                seed = seedText.toLongOrNull() ?: 0L,
+                            )
+                            start(config)
+                        },
+                    )
+
+                    is Screen.Battle -> BattleScreen(
+                        content = content,
+                        config = current.config,
+                        result = current.result,
+                        onDone = { screen = Screen.Result(current.config, current.result) },
+                    )
+
+                    is Screen.Result -> ResultScreen(
+                        content = content,
+                        config = current.config,
+                        result = current.result,
+                        onRetry = { start(current.config) },
+                        onBack = { screen = Screen.Setup },
+                    )
+                }
+            }
+        }
+    }
+}
