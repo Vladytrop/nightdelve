@@ -16,6 +16,9 @@ object Palette {
     val water = Color(0xFF4E9DD8)
     val wind = Color(0xFF5CBE8E)
     val danger = Color(0xFFD9564F)
+
+    /** Подиум за фигурами: чуть светлее комнаты, чтобы кромка читалась. */
+    val podium = Color(0xFF1B222B)
 }
 
 fun elementColor(element: Element): Color = when (element) {
@@ -23,6 +26,16 @@ fun elementColor(element: Element): Color = when (element) {
     Element.WATER -> Palette.water
     Element.WIND -> Palette.wind
 }
+
+/**
+ * Тёмная масса фигуры: 28% цвета стихии поверх фона комнаты.
+ *
+ * <p>Заливать фигуру чистым цветом нельзя — она превращается в пятно. Чистый
+ * чёрный тоже нельзя: на почти чёрной арене фигура исчезает совсем. Поэтому масса
+ * — тёмный оттенок стихии, а разделение с фоном делает кромка.
+ */
+fun elementMass(element: Element): Color =
+    androidx.compose.ui.graphics.lerp(Palette.background, elementColor(element), 0.28f)
 
 fun statusLabel(kind: String): String = when (kind) {
     "BURN" -> "горение"
