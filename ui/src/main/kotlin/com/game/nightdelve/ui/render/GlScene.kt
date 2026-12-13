@@ -668,7 +668,10 @@ private class Renderer {
             // Блик только у металла: матовую массу он превращает в пластик.
             lit.float(
                 "uSpec",
-                if (part.kind == PartKind.METAL || part.kind == PartKind.GOLD) 1f else 0f,
+                when (part.kind) {
+                    PartKind.METAL, PartKind.METAL_DARK, PartKind.GOLD -> 1f
+                    else -> 0f
+                },
             )
             glBindVertexArray(part.vao)
             glDrawArrays(GL_TRIANGLES, 0, part.vertices)

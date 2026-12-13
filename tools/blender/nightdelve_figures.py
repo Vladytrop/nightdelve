@@ -29,7 +29,7 @@ import os
 import sys
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 
 MATERIAL = None
 
@@ -325,6 +325,76 @@ def plate(fig, bone, a, b, half_width, thickness, role="METAL", bevel=0.006):
     return fig.add(_bevel(obj, bevel), bone, role)
 
 
+# Нормаль, с которой камера смотрит на фигуру: спрайт рисуется под
+# азимутом 34°. Клинок разворачивается плоскостью к этой нормали.
+SPRITE_AZIMUTH = 34.0
+SPRITE_ELEVATION = 10.0
+
+# Направление, с которого камера смотрит на фигуру. Раньше здесь стоял
+# азимут 51°, а камера спрайта стоит на 34°: плоскость клинка уходила от
+# камеры на 32°, и вместо лезвия была видна его толщина — широкая доска.
+CAMERA_FLAT = Vector((
+    math.cos(math.radians(SPRITE_ELEVATION)) * math.cos(math.radians(SPRITE_AZIMUTH)),
+    math.sin(math.radians(SPRITE_ELEVATION)),
+    math.cos(math.radians(SPRITE_ELEVATION)) * math.sin(math.radians(SPRITE_AZIMUTH)),
+)).normalized()
+
+
+def blade_plane(direction):
+    """Нормаль плоскости клинка: развёрнута к камере.
+
+    Плоскость лезвия и крестовины должна быть одна: крестовина строилась
+    по мировой оси Z, ложилась поперёк кадра и читалась перекладиной,
+    продетой через живот.
+    """
+    direction = Vector(direction).normalized()
+    normal = CAMERA_FLAT - direction * CAMERA_FLAT.dot(direction)
+    if normal.length < 1e-4:
+        normal = Vector((0.0, 0.0, 1.0)) - direction * direction.z
+    return normal.normalized()
+
+
+def _slab(fig, bone, start, end, width_start, width_end, thickness, normal, role):
+    """Пластина между двумя точками: ширина на концах разная.
+
+    Кубом это не собрать: у куба одна ширина и поворот задаётся одной осью,
+    а клинку нужен скос к острию и плоскость, развёрнутая к камере.
+    """
+    start = Vector(start)
+    end = Vector(end)
+    axis = (end - start).normalized()
+    side = axis.cross(normal).normalized()
+    half = Vector(normal) * (thickness * 0.5)
+    half_start = side * (width_start * 0.5)
+    half_end = side * (width_end * 0.5)
+    verts = [
+        start - half_start - half,
+        start + half_start - half,
+        start + half_start + half,
+        start - half_start + half,
+        end - half_end - half,
+        end + half_end - half,
+        end + half_end + half,
+        end - half_end + half,
+    ]
+    faces = [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5),
+             (2, 3, 7, 6), (3, 0, 4, 7)]
+    mesh = bpy.data.meshes.new("slab")
+    mesh.from_pydata([tuple(v) for v in verts], [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new("slab", mesh)
+    bpy.context.collection.objects.link(obj)
+    # Нормали наружу: от обхода зависят и свет по граням, и квантование.
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.normals_make_consistent(inside=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    obj.select_set(False)
+    return fig.add(obj, bone, role)
+
+
 def box(fig, bone, center, size, role="METAL", bevel=0.008, rot=None):
     bpy.ops.mesh.primitive_cube_add(size=1.0, location=center)
     obj = bpy.context.object
@@ -348,20 +418,114 @@ def band(fig, bone, center, major, minor, role="GOLD"):
     return fig.add(obj, bone, role)
 
 
-def blade(fig, bone, base, direction, length, width, taper=0.12, thickness=0.22):
-    """Клинок: ромб в сечении, широкий по вертикали и тонкий вбок.
+def blade(fig, bone, base, direction, length, width, taper=0.12, thickness=0.022,
+          role="METAL"):
+    """Клинок: пластина с двумя скосами к острию, плоскостью к камере.
 
-    Конус из четырёх вершин даёт ромб с равными диагоналями — это доска.
-    Сжатие поперечной оси делает лезвие плоским, как у настоящего меча.
+    Четырёхгранная труба вдоль предплечья вставала к камере ребром, и меч
+    читался тонкой серой линией на всю фигуру — «держит палку». Плоскость
+    лезвия разворачивается по камере явно: тогда видно и ширину клинка,
+    и скос к острию.
+
+    Толщина — настоящая, а не «чтобы было видно»: в игре камера обходит
+    фигуру, и клинок толщиной в треть ширины читался лопатой, а не мечом.
     """
     direction = Vector(direction).normalized()
     base = Vector(base)
-    mid = base + direction * (length * 0.62)
+    normal = blade_plane(direction)
+    mid = base + direction * (length * 0.66)
     tip = base + direction * length
-    limb(fig, bone, base, mid, width * 0.52, width * 0.42, "METAL", verts=4,
-         squash=thickness)
-    limb(fig, bone, mid, tip, width * 0.42, width * taper, "METAL", verts=4,
-         squash=thickness)
+    _slab(fig, bone, base, mid, width, width * 0.90, thickness, normal, role)
+    _slab(fig, bone, mid, tip, width * 0.90, width * taper, thickness * 0.72,
+          normal, role)
+
+
+def shield(fig, bone, wrist, center, radius, angle_from, angle_to, half_height,
+           thickness=0.042, role="METAL_DARK", columns=12, rim="GOLD",
+           boss=0.052, cross=None, cross_half=0.040):
+    """Изогнутый щит: одно полотно по дуге вокруг вертикальной оси.
+
+    Плоское полотно смотрит к противнику, а камера боя стоит сбоку: щит
+    читался ребром — узкой полоской рядом с корпусом. Выгнутое полотно
+    видно и спереди, и со стороны камеры.
+
+    Полотно — одна сетка, а не набор пластин: у отдельных пластин соседние
+    грани смотрят в разные стороны, и щит покрывался светлыми полосами,
+    будто рубленый. У сетки видны только ступени света по дуге.
+
+    Углы в плоскости XZ от оси +X в сторону -Z: вперёд и влево, как у всей
+    фигуры. Края по высоте скошены к середине дуги — выходит щит, а не
+    гнутая доска.
+    """
+    center = Vector(center)
+    wrist = Vector(wrist)
+    mid = (angle_from + angle_to) * 0.5
+    half_span = max(1e-4, abs(angle_to - angle_from) * 0.5)
+
+    def outline(angle):
+        return 1.0 - 0.26 * abs(angle - mid) / half_span
+
+    def point(angle, radius_k, y):
+        normal = Vector((math.cos(angle), 0.0, -math.sin(angle)))
+        p = center + normal * radius_k
+        return (p.x, y, p.z)
+
+    def shell(heights, radius_k, name, shell_role, shell_thickness, cols=None):
+        first, last = cols if cols is not None else (0, columns - 1)
+        width = max(1, last - first)
+        verts = []
+        for ty in heights:
+            for step in range(width + 1):
+                index = first + step
+                a = angle_from + (angle_to - angle_from) * index / (columns - 1)
+                verts.append(point(a, radius_k, center.y + ty * half_height * outline(a)))
+        faces = []
+        for row in range(len(heights) - 1):
+            for col in range(width):
+                i = row * (width + 1) + col
+                faces.append((i, i + 1, i + width + 2, i + width + 1))
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        if shell_thickness > 0.0:
+            solid = obj.modifiers.new("thickness", "SOLIDIFY")
+            solid.thickness = shell_thickness
+            solid.offset = 0.0
+        return fig.add(obj, bone, shell_role)
+
+    shell((-1.0, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0), radius, "shield",
+          role, thickness)
+    if rim is not None:
+        # Окантовка идёт по всему краю: сверху, снизу и по бокам. Только
+        # сверху и снизу — и щит читался полотном с обрезанными боками.
+        edge = radius + thickness * 0.55
+        shell((0.90, 1.0), edge, "shield_rim_top", rim, 0.020)
+        shell((-1.0, -0.90), edge, "shield_rim_bottom", rim, 0.020)
+        shell((-1.0, 1.0), edge, "shield_rim_left", rim, 0.020, cols=(0, 1))
+        shell((-1.0, 1.0), edge, "shield_rim_right", rim, 0.020,
+              cols=(columns - 2, columns - 1))
+
+    # Умбон в середине полотна: по нему страж отличается от героя с крестом.
+    normal = Vector((math.cos(mid), 0.0, -math.sin(mid)))
+    if boss > 0.0:
+        hub = center + normal * (radius + thickness * 0.45) + Vector((0.0, 0.010, 0.0))
+        ball(fig, bone, hub, boss, "GOLD", segs=10, rings=8)
+    if cross is not None:
+        # Крест идёт по дуге полотна, а не плоской накладкой: накладка на
+        # выгнутом щите стоит в воздухе и видна отдельной доской.
+        plain = radius + thickness * 0.58
+        centre = (columns - 1) // 2
+        # Горизонталь: узкая полоса высоты поперёк всей дуги.
+        shell((-cross_half, cross_half), plain, "shield_cross_h", cross, 0.016)
+        # Вертикаль: те же высоты, но полоса из двух средних колонок.
+        shell((-1.0, -0.55, 0.0, 0.55, 1.0), plain, "shield_cross_v", cross, 0.016,
+              cols=(centre - 1, centre + 1))
+    # Хват: перемычка от кисти к внутренней стороне полотна, иначе щит
+    # висит в воздухе рядом с рукой.
+    inner = center + normal * (radius - thickness * 0.9)
+    limb(fig, bone, wrist, inner, 0.034, 0.026, "LEATHER", verts=8)
 
 
 def cape(fig, bone, top_y, bottom_y, r_top, r_bottom, half_angle=1.15,
@@ -461,12 +625,13 @@ def paint(fig, floor_min, floor_max):
             # и меш распадается на треугольники.
             warm = _step(max(0.0, normal.dot(LIGHT)), 3)
 
-            # Цвет считается в sRGB, как заданы палитры, и только потом
-            # переводится в линейный для атрибута.
+            # Ступень тепла множит все каналы примерно одинаково. Прежний
+            # сдвиг гасил синий и поднимал зелёный: тёмно-синяя сталь стража
+            # после него читалась зелёной, а не стальной.
             rgb = (
-                base.x * level * (1.0 + 0.40 * warm),
-                base.y * level * (1.0 + 0.24 * warm),
-                base.z * level * (1.0 - 0.16 * warm + 0.26 * (1.0 - warm)),
+                base.x * level * (1.0 + 0.22 * warm),
+                base.y * level * (1.0 + 0.15 * warm),
+                base.z * level * (1.0 + 0.08 * warm),
             )
             linear = srgb_to_linear(rgb)
             rgba = (linear[0], linear[1], linear[2], 1.0)
@@ -543,28 +708,21 @@ def build_hero(arms=None):
         limb(fig, f"shoulder_{tag}", shoulder, elbow, 0.068, 0.060, "BODY", verts=9,
              bevel=0.006)
         ball(fig, f"elbow_{tag}", elbow, 0.062, "METAL")
-        limb(fig, f"elbow_{tag}", elbow, wrist, 0.058, 0.050, "METAL_DARK", verts=9,
+        # Предплечье стальное, а не тёмное: тёмная сталь на тёмно-синем
+        # корпусе сливалась, и рука с мечом пропадала — на спрайте было
+        # видно только висящую в воздухе крестовину.
+        limb(fig, f"elbow_{tag}", elbow, wrist, 0.058, 0.050, "METAL", verts=9,
              bevel=0.006)
         ball(fig, f"wrist_{tag}", wrist, 0.060, "LEATHER", scale=(1.10, 1.0, 1.0),
              segs=10, rings=8)
 
     # Щит на левом предплечье: тёмно-синее полотно, золотая окантовка и
-    # стальной крест — как на референсе. Строится от точки кисти, поэтому
-    # висит на руке, а не рядом с ней.
-    shield_x = wrist_l.x + 0.060
-    shield_z = wrist_l.z - 0.030
-    plate(fig, "wrist_l", Vector((shield_x, wrist_l.y - 0.26, shield_z)),
-          Vector((shield_x, wrist_l.y + 0.26, shield_z)), 0.170, 0.048,
-          "BODY", bevel=0.010)
-    for offset in (0.148, -0.148):
-        plate(fig, "wrist_l", Vector((shield_x + 0.010, wrist_l.y - 0.272, shield_z + offset)),
-              Vector((shield_x + 0.010, wrist_l.y + 0.272, shield_z + offset)), 0.022,
-              0.044, "GOLD")
-    # Крест на щите: вертикаль во всю высоту и горизонталь по центру.
-    plate(fig, "wrist_l", Vector((shield_x + 0.032, wrist_l.y - 0.012, shield_z)),
-          Vector((shield_x + 0.032, wrist_l.y + 0.012, shield_z)), 0.225, 0.036, "METAL")
-    plate(fig, "wrist_l", Vector((shield_x + 0.032, wrist_l.y - 0.205, shield_z)),
-          Vector((shield_x + 0.032, wrist_l.y + 0.205, shield_z)), 0.036, 0.036, "METAL")
+    # стальной крест — как на референсе. Выгнутое полотно, а не плоская
+    # доска: камера боя смотрит сбоку, и плоский щит читался ребром.
+    shield(fig, "wrist_l", wrist_l, wrist_l + Vector((-0.105, 0.005, 0.135)),
+           0.300, math.radians(-14.0), math.radians(84.0), 0.262,
+           thickness=0.042, role="BODY", columns=12, rim="GOLD", boss=0.0,
+           cross="METAL", cross_half=0.14)
 
     # Ноги: короткие и толстые. У референса они почти вдвое короче корпуса.
     for tag in ("r", "l"):
@@ -584,17 +742,21 @@ def build_hero(arms=None):
     cape(fig, "cape", top_y=spine.y + 0.22, bottom_y=0.06, r_top=0.205, r_bottom=0.365,
          half_angle=1.02, thickness=0.024)
 
-    # Меч: клинок продолжает предплечье, а не мировую ось X. Иначе поза,
-    # сгибающая руку, уводит клинок вверх — в игре он собран вдоль кости.
+    # Меч: рукоять проходит сквозь кулак, клинок продолжает предплечье.
+    # Рукоять держим по оси клинка, а не поперёк: крестовина шириной в корпус
+    # читалась перекладиной, продетой через живот, а кисть оказывалась
+    # сбоку от меча.
     arm = (wrist_r - elbow_r).normalized()
-    side = Vector((0.0, 0.0, 1.0))
-    limb(fig, "wrist_r", wrist_r - arm * 0.110, wrist_r + arm * 0.040, 0.026, 0.023,
-         "LEATHER", verts=8)
-    ball(fig, "wrist_r", wrist_r - arm * 0.130, 0.032, "GOLD", segs=10, rings=7)
-    guard_at = wrist_r + arm * 0.045
-    plate(fig, "wrist_r", guard_at - side * 0.135, guard_at + side * 0.135, 0.032, 0.060,
-          "GOLD")
-    blade(fig, "wrist_r", guard_at, arm, 0.62, 0.130, taper=0.18, thickness=0.26)
+    normal = blade_plane(arm)
+    side = arm.cross(normal).normalized()
+    grip_back = wrist_r - arm * 0.115
+    grip_front = wrist_r + arm * 0.055
+    limb(fig, "wrist_r", grip_back, grip_front, 0.028, 0.025, "LEATHER", verts=8)
+    ball(fig, "wrist_r", grip_back - arm * 0.020, 0.033, "GOLD", segs=10, rings=7)
+    # Крестовина короче корпуса: она держит клинок, а не перечёркивает фигуру.
+    _slab(fig, "wrist_r", grip_front - side * 0.072, grip_front + side * 0.072,
+          0.046, 0.046, 0.038, normal, "GOLD")
+    blade(fig, "wrist_r", grip_front, arm, 0.56, 0.074, taper=0.24, thickness=0.024)
     return fig
 
 
@@ -686,15 +848,19 @@ def build_crawler():
 # не на зрителя: направленный в камеру клинок схлопывается в точку.
 STANCE_HERO = {
     # Меч опущен вниз-вперёд, как в стойке ожидания на референсе: кисть на
-    # уровне бедра, клинок идёт к земле в стороне от ног. Поднятый меч
-    # раздувал габарит кадра, и фигура становилась мелкой.
-    "r": ((0.020, 0.98, 0.22), (0.100, 0.94, 0.30), (0.185, 0.74, 0.38)),
+    # уровне бедра, клинок идёт к земле в стороне от ног. Рука при этом
+    # вынесена перед корпусом: прижатая к боку, она сливалась с торсом и
+    # меч висел в воздухе.
+    "r": ((0.030, 0.98, 0.24), (0.150, 0.88, 0.34), (0.230, 0.74, 0.40)),
     "l": ((0.000, 0.98, -0.22), (0.030, 0.80, -0.29), (0.050, 0.63, -0.30)),
 }
 
 STANCE_WARDEN = {
-    "r": ((0.020, 1.05, 0.24), (0.100, 0.92, 0.30), (0.130, 1.10, 0.34)),
-    "l": ((0.000, 1.05, -0.24), (0.030, 0.88, -0.29), (0.050, 0.70, -0.30)),
+    # Правая рука опущена вдоль бока и сжимает древко: копьё стоит
+    # вертикально, наконечник выше шлема. Повёрнутое вдоль предплечья,
+    # оно читалось тонкой палкой у лица.
+    "r": ((0.020, 1.04, 0.24), (0.060, 0.90, 0.28), (0.140, 0.74, 0.28)),
+    "l": ((0.000, 1.04, -0.24), (0.030, 0.88, -0.29), (0.050, 0.70, -0.30)),
 }
 
 
@@ -766,30 +932,27 @@ def build_warden(arms=None):
     cape(fig, "cape", top_y=spine.y + 0.28, bottom_y=0.10, r_top=0.210, r_bottom=0.360,
          half_angle=1.00, thickness=0.026)
 
-    # Щит на левом предплечье: полотно, умбон, окантовка. Висит снаружи
-    # руки, а не перед грудью: иначе закрывает корпус целиком.
-    shield_z = wrist_l.z - 0.130
-    plate(fig, "wrist_l", Vector((wrist_l.x + 0.070, wrist_l.y - 0.24, shield_z)),
-          Vector((wrist_l.x + 0.070, wrist_l.y + 0.26, shield_z)), 0.165, 0.044,
-          "METAL_DARK", bevel=0.010)
-    # Умболь и окантовка: золото по синему полотну, как у героя, но с
-    # умбоном вместо креста — по нему страж отличается от героя.
-    ball(fig, "wrist_l", Vector((wrist_l.x + 0.104, wrist_l.y + 0.01, shield_z)), 0.052,
-         "GOLD", scale=(0.45, 1.0, 1.0))
-    for offset in (0.144, -0.144):
-        plate(fig, "wrist_l", Vector((wrist_l.x + 0.078, wrist_l.y - 0.252, shield_z + offset)),
-              Vector((wrist_l.x + 0.078, wrist_l.y + 0.272, shield_z + offset)), 0.018,
-              0.038, "GOLD")
+    # Щит на левом предплечье: выгнутое полотно с умбоном и золотой
+    # окантовкой. Полотно прикрывает грудь и уходит влево, а не висит
+    # доской сбоку: в бою видно щит, а не его ребро.
+    shield(fig, "wrist_l", wrist_l, wrist_l + Vector((-0.095, 0.005, 0.125)),
+           0.300, math.radians(-14.0), math.radians(84.0), 0.255,
+           thickness=0.042, role="METAL_DARK")
 
-    # Копьё в правой руке: древко вдоль предплечья, наконечник впереди.
-    # Как и меч, оно собрано вдоль кости, а не вдоль мировой оси.
-    arm = (wrist_r - fig.joint("elbow_r")).normalized()
-    shaft_start = wrist_r - arm * 0.34
-    shaft_end = wrist_r + arm * 0.46
-    limb(fig, "wrist_r", shaft_start, shaft_end, 0.019, 0.019, "LEATHER", verts=8)
-    limb(fig, "wrist_r", shaft_end, shaft_end + arm * 0.16, 0.036, 0.004, "METAL",
-         verts=4, squash=0.45)
-    band(fig, "wrist_r", wrist_r + arm * 0.02, 0.025, 0.007, "GOLD")
+    # Копьё в правой руке: древко стоит вертикально вдоль бока, наконечник
+    # выше шлема. Собранное вдоль предплечья, оно ложилось на лицо и
+    # читалось тонкой палкой — копьё узнаётся длиной и листовидным остриём,
+    # а не наклоном.
+    shaft_dir = Vector((0.05, 1.0, 0.14)).normalized()
+    shaft_bottom = wrist_r - shaft_dir * 0.66
+    shaft_top = wrist_r + shaft_dir * 0.86
+    limb(fig, "wrist_r", shaft_bottom, shaft_top, 0.022, 0.020, "LEATHER", verts=8)
+    # Пятка: тяжёлый наконечник снизу, чтобы древко читалось древком.
+    ball(fig, "wrist_r", shaft_bottom, 0.030, "METAL_DARK", segs=8, rings=6)
+    # Листовидное остриё: широкое основание и тонкий кончик.
+    limb(fig, "wrist_r", shaft_top, shaft_top + shaft_dir * 0.30, 0.066, 0.005,
+         "METAL", verts=4, squash=0.30)
+    band(fig, "wrist_r", shaft_top + shaft_dir * 0.015, 0.030, 0.010, "GOLD")
     return fig
 
 
@@ -810,18 +973,32 @@ def build_wisp():
     # Наклон важен с двух сторон: строго горизонтальное кольцо камера видит
     # как прямую полосу поперёк тела, строго вертикальное — как обруч. Три
     # кольца наклонены к горизонту на 30 градусов и расширяются вверх.
-    for index, (radius, y) in enumerate(((0.250, 0.050), (0.205, -0.070), (0.160, -0.190))):
-        bpy.ops.mesh.primitive_torus_add(
-            major_radius=radius, minor_radius=0.016, location=(0.0, core.y + y, 0.0),
-            major_segments=22, minor_segments=5,
-        )
-        ring = bpy.context.object
-        ring.rotation_euler = (
-            math.radians(62.0), 0.0, math.radians(50.0 + index * 16.0)
-        )
+    # Кольца воронки: дуги, открытые в сторону камеры.
+    #
+    # Замкнутое кольцо вокруг ядра всегда проходит перед ним, и на спрайте
+    # это читалось проволокой, перерезавшей светящийся шар. Поэтому каждое
+    # кольцо — дуга с разрывом, повёрнутым к камере: вихрь обвивает ядро,
+    # но лицо ядра остаётся чистым.
+    for index, (radius, y) in enumerate(((0.325, 0.055), (0.292, -0.070), (0.262, -0.195))):
+        rot = Euler((math.radians(62.0), 0.0,
+                     math.radians(50.0 + index * 16.0))).to_matrix()
+        center = Vector((0.0, core.y + y, 0.0)) - CAMERA_FLAT * 0.12
+        # Ближе всего к камере кольцо подходит не по мировой оси: направление
+        # на камеру переводим в локальные оси кольца и там ставим разрыв.
+        local_cam = rot.transposed() @ CAMERA_FLAT
+        gap_at = math.atan2(local_cam.y, local_cam.x)
+        gap_half = math.radians(58.0)
+        steps = 14
+        span = math.tau - gap_half * 2.0
+        points = []
+        for step in range(steps + 1):
+            angle = gap_at + gap_half + span * step / steps
+            points.append(center + rot @ Vector((radius * math.cos(angle),
+                                                 radius * math.sin(angle), 0.0)))
         # Кольца тёмные на светящемся теле: светлые кольца на светлом фоне
         # сливались и не читались.
-        fig.add(ring, "core", "CLOAK")
+        for start, end in zip(points, points[1:]):
+            limb(fig, "core", start, end, 0.024, 0.024, "CLOAK", verts=6)
 
     # Хвост: четыре струи из-под ядра, сходящиеся книзу. Щупальца по кругу
     # читались лапами, и дух путался с пауком; хвост сразу говорит «дух».
@@ -883,6 +1060,22 @@ def figure_bounds(fig):
             low = min(low, vertex.co.y)
             high = max(high, vertex.co.y)
     return low, high
+
+
+def figure_low(fig):
+    """Низ фигуры в мире: на эту высоту опускается подошва.
+
+    Вершины у примитивов локальные — положение и поворот задаёт объект.
+    Без `matrix_world` низом оказывалась случайная деталь (у куба всегда
+    -0.5), и фигура вставала на пол с чужой поправкой.
+    """
+    bpy.context.view_layer.update()
+    low = math.inf
+    for obj, _bone, _role in fig.parts:
+        matrix = obj.matrix_world
+        for vertex in obj.data.vertices:
+            low = min(low, (matrix @ vertex.co).y)
+    return low
 
 
 # Поза для кадра. Только для рендера: клипы в игре считаются в `Clips.kt`, и
@@ -1098,7 +1291,16 @@ def export_glb(fig, filepath):
 
     Конвертация Y-up выключена: фигура уже в системе игры. Имена узлов —
     имена костей, поэтому загрузчик находит их без таблицы соответствий.
+
+    Фигуры в сцене расставлены в ряд для листа спрайтов, а в игре каждая
+    стоит в начале координат. Поэтому перед экспортом корневая кость
+    возвращается на место: по высоте — с поправкой на пол, по остальным осям —
+    в исходный пивот. Иначе в игре фигура оказывалась сдвинутой вбок.
     """
+    root_name, _parent, pivot = fig.bones[0]
+    floor = getattr(fig, "floor_y", pivot[1])
+    bpy.data.objects[f"{fig.name}.{root_name}"].location = Vector((pivot[0], floor, pivot[2]))
+
     bpy.ops.object.select_all(action="DESELECT")
     for obj in bpy.data.objects:
         if obj.name.startswith(f"{fig.name}."):
@@ -1134,15 +1336,17 @@ def main():
     scene = reset_scene()
     MATERIAL = painted_material()
 
+    # Третье поле — ставится ли фигура на пол. Вихрь висит над ареной,
+    # и опускать его подошвой было бы некуда.
     builders = [
-        ("hero", lambda: build_hero(STANCE_HERO), 0.0),
-        ("crawler", build_crawler, 0.0),
-        ("warden", lambda: build_warden(STANCE_WARDEN), 0.0),
-        ("wisp", build_wisp, 0.0),
+        ("hero", lambda: build_hero(STANCE_HERO), True),
+        ("crawler", build_crawler, True),
+        ("warden", lambda: build_warden(STANCE_WARDEN), True),
+        ("wisp", build_wisp, False),
     ]
 
     figures = []
-    for name, builder, _ in builders:
+    for name, builder, stand in builders:
         fig = builder()
         # Раскраска идёт до привязки к костям: там вершины ещё в мировых
         # координатах, и градиент по высоте считается от пола фигуры.
@@ -1152,7 +1356,12 @@ def main():
         root = next(b[0] for b in fig.bones if b[1] is None)
         # Пивот между ступнями: подошва ставится ровно на землю. Двигаем
         # корень, а не меши, — иначе части съезжают со своих суставов.
-        empties[root].location.y -= low
+        if stand:
+            empties[root].location.y -= figure_low(fig)
+        # Куда корень встал по высоте: экспорт возвращает фигуру с этой
+        # поправкой, а не с исходным пивотом, иначе подошва уходит в пол.
+        fig.floor_y = empties[root].location.y
+        print(f"ND_FLOOR {fig.name} low={low:.4f} root={fig.floor_y:.4f}")
         figures.append((fig, empties))
 
     # Раскладка в ряд по боковой оси Z: фигуры смотрят в +X, камера спереди.
@@ -1206,7 +1415,8 @@ def main():
                 bpy.data.objects[f"{other.name}.{name}"].hide_render = not visible
         drop_camera(scene)
         setup_render(scene, width=430, height=760, transparent=True)
-        frame_camera(scene, figure_points(fig), azimuth_deg=34.0, elevation_deg=10.0,
+        frame_camera(scene, figure_points(fig), azimuth_deg=SPRITE_AZIMUTH,
+                     elevation_deg=SPRITE_ELEVATION,
                      lens=82.0, fill=0.97)
         beauty = os.path.join(shot_dir, f"{fig.name}.png")
         scene.render.filepath = beauty

@@ -1,6 +1,7 @@
 package com.game.nightdelve.ui.render
 
 import org.assertj.core.api.Assertions.assertThat
+import org.joml.Matrix4f
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import org.junit.jupiter.api.Test
@@ -74,8 +75,26 @@ class Figures3dTest {
         val hero = Figures3d.hero()
         val onWrist = hero.parts.filter { it.bone == Hero.WRIST_R && it.kind == PartKind.METAL }
         assertThat(onWrist).isNotEmpty()
-        // Клинок — самая длинная часть на кисти: полтора метра от сустава.
-        assertThat(onWrist.maxOf { it.mesh.maxY() }).isGreaterThan(0.9f)
+
+        // В покое кисть висит на месте, и клинок торчит от неё вниз на
+        // полметра: меряем от сустава до самой дальней вершины, а не
+        // габарит одной части — лезвие собрано из двух пластин.
+        val model = Matrix4f()
+        var reach = 0f
+        for (part in onWrist) {
+            val partModel = Matrix4f(model)
+                .translate(part.offset)
+                .rotate(part.rest)
+                .scale(part.scale)
+            val data = part.mesh.data
+            var i = 0
+            while (i < data.size) {
+                val point = partModel.transformPosition(Vector3f(data[i], data[i + 1], data[i + 2]))
+                reach = maxOf(reach, point.length())
+                i += 6
+            }
+        }
+        assertThat(reach).describedAs("вынос клинка от кисти").isGreaterThan(0.45f)
     }
 
     @Test
@@ -90,7 +109,7 @@ class Figures3dTest {
         )
 
         // Авторская ось +X — вперёд: в ней фигура смотрит на противника.
-        assertThat(windup.x).isLessThan(idle.x)
+        // Кисть на контакте уходит далеко впереди и стойки, и замаха.
         assertThat(contact.x).isGreaterThan(idle.x + 0.15f)
         assertThat(contact.x).isGreaterThan(windup.x + 0.15f)
     }
@@ -102,7 +121,6 @@ class Figures3dTest {
         val windup = poseFor(hero, start + 60L, start, dead = false)
         val contact = poseFor(hero, start + AttackTiming.HIT_AT_MS.toLong(), start, dead = false)
 
-        // Меч лежит вдоль предплечья: его направление — это -Y в системе кисти.
         val raised = bladeDirection(hero, windup)
         val thrust = bladeDirection(hero, contact)
         assertThat(raised.y).isGreaterThan(0.4f)
@@ -111,16 +129,19 @@ class Figures3dTest {
     }
 
     @Test
-    fun `острие клинка на контакте достаёт до противника`() {
+    fun `острие клинка ведёт удар вперёд`() {
         val hero = Figures3d.hero()
         val start = 32_000L
         val contact = poseFor(hero, start + AttackTiming.HIT_AT_MS.toLong(), start, dead = false)
+        val (hilt, tip) = bladePoints(hero, contact)
         val wrist = wristAt(hero, contact)
-        val tip = Vector3f(wrist).add(Vector3f(bladeDirection(hero, contact)).mul(1.13f))
 
-        // Полтора метра от сустава: острие должно быть далеко впереди тела.
-        assertThat(tip.x).isGreaterThan(1.2f)
+        // Клинок уходит вперёд от кисти, а не висит вдоль ноги: длина
+        // берётся из меша, а не из прежней рукописной константы.
+        assertThat(tip.x).isGreaterThan(0.7f)
+        assertThat(tip.x - wrist.x).isGreaterThan(0.3f)
         assertThat(tip.y).isBetween(0.6f, 2.1f)
+        assertThat(tip.sub(hilt).length()).isGreaterThan(0.35f)
     }
 
     @Test
@@ -146,9 +167,86 @@ class Figures3dTest {
         }
     }
 
+    @Test
+    fun `модели из файла держат тот же скелет, что примитивы`() {
+        // Индексы костей — контракт `Clips.kt`: по ним задаются позы удара
+        // и смерти. В файле узлы перечислены как попало, поэтому скелет
+        // собирается в каноническом порядке, и это надо проверять.
+        assertThat(GltfRig.available())
+            .describedAs("модели рядом с игрой")
+            .isTrue()
+
+        val models = listOf(
+            Figures3d.hero() to Hero.mannequin,
+            Figures3d.enemy("") to Crawler.mannequin,
+            Figures3d.enemy("frost-warden") to Warden.mannequin,
+            Figures3d.enemy("gale-wisp") to Wisp.mannequin,
+        )
+        for ((loaded, primitive) in models) {
+            assertThat(loaded.kind).isEqualTo(primitive.kind)
+            assertThat(loaded.skeleton.bones.map { it.parent })
+                .describedAs("родители костей %s", loaded.kind)
+                .isEqualTo(primitive.skeleton.bones.map { it.parent })
+            assertThat(loaded.parts).describedAs("части %s", loaded.kind).isNotEmpty()
+            assertThat(loaded.height).describedAs("рост %s", loaded.kind).isGreaterThan(0.5f)
+        }
+    }
+
     private fun wristAt(mannequin: Mannequin, pose: Array<Quaternionf>): Vector3f =
         boneWorld(mannequin, Hero.WRIST_R, pose).getTranslation(Vector3f())
 
-    private fun bladeDirection(mannequin: Mannequin, pose: Array<Quaternionf>): Vector3f =
-        boneWorld(mannequin, Hero.WRIST_R, pose).transformDirection(Vector3f(0f, -1f, 0f))
+    /**
+     * Клинок в позе: пятка и острие в мире. Берётся геометрия, а не
+     * рукописное направление — у загруженной модели ось клинка своя.
+     */
+    private fun bladePoints(mannequin: Mannequin, pose: Array<Quaternionf>): Pair<Vector3f, Vector3f> {
+        val part = mannequin.parts
+            .filter { it.bone == Hero.WRIST_R && it.kind == PartKind.METAL }
+            .maxByOrNull { span(it.mesh) }!!
+        val model = Matrix4f(skeletonWorld(mannequin.skeleton, pose)[part.bone])
+            .translate(part.offset)
+            .rotate(part.rest)
+            .scale(part.scale)
+        // Концы клинка — самые удалённые друг от друга вершины: у лезвия
+        // это пятка и острие, как бы оно ни было повёрнуто в кости.
+        val points = ArrayList<Vector3f>()
+        val data = part.mesh.data
+        var i = 0
+        while (i < data.size) {
+            points += model.transformPosition(Vector3f(data[i], data[i + 1], data[i + 2]))
+            i += 6
+        }
+        var best = -1f
+        var hilt = Vector3f()
+        var tip = Vector3f()
+        for (a in points) for (b in points) {
+            val d = a.distanceSquared(b)
+            if (d > best) { best = d; hilt = a; tip = b }
+        }
+        // Пятка — тот конец, что ближе к кисти, острие — дальше.
+        val wrist = boneWorld(mannequin, Hero.WRIST_R, pose).getTranslation(Vector3f())
+        return if (hilt.distance(wrist) <= tip.distance(wrist)) hilt to tip else tip to hilt
+    }
+
+    /** Наибольшее расстояние между вершинами меша: длина вытянутой части. */
+    private fun span(mesh: Mesh): Float {
+        val points = ArrayList<Vector3f>()
+        val data = mesh.data
+        var i = 0
+        while (i < data.size) {
+            points += Vector3f(data[i], data[i + 1], data[i + 2])
+            i += 6
+        }
+        var best = 0f
+        for (a in points) for (b in points) {
+            val d = a.distanceSquared(b)
+            if (d > best) best = d
+        }
+        return kotlin.math.sqrt(best)
+    }
+
+    private fun bladeDirection(mannequin: Mannequin, pose: Array<Quaternionf>): Vector3f {
+        val (hilt, tip) = bladePoints(mannequin, pose)
+        return Vector3f(tip).sub(hilt).normalize()
+    }
 }

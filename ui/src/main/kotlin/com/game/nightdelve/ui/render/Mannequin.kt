@@ -61,7 +61,7 @@ internal class Part(
 )
 
 /** Как с частью обращается шейдер: масса, сталь, золото, акцент стихии. */
-internal enum class PartKind { BODY, CLOAK, METAL, GOLD, ACCENT }
+internal enum class PartKind { BODY, CLOAK, METAL, METAL_DARK, GOLD, IRON, ACCENT }
 
 /**
  * Фигура целиком: скелет и части. Один и тот же скелет переиспользуется
@@ -135,6 +135,29 @@ internal fun worldMinY(mannequin: Mannequin, pose: Array<Quaternionf>): Float {
         }
     }
     return min
+}
+
+/**
+ * Самая высокая точка фигуры в позе покоя: по ней задаётся рост загруженной
+ * из файла фигуры, у которой нет рукописной высоты.
+ */
+internal fun worldMaxY(mannequin: Mannequin): Float {
+    val bones = skeletonWorld(mannequin.skeleton, Array(mannequin.skeleton.bones.size) { Quaternionf() })
+    var max = -Float.MAX_VALUE
+    for (part in mannequin.parts) {
+        val model = Matrix4f(bones[part.bone])
+            .translate(part.offset)
+            .rotate(part.rest)
+            .scale(part.scale)
+        val data = part.mesh.data
+        var i = 0
+        while (i < data.size) {
+            val y = model.transformPosition(Vector3f(data[i], data[i + 1], data[i + 2])).y
+            if (y > max) max = y
+            i += 6
+        }
+    }
+    return max
 }
 
 

@@ -129,7 +129,10 @@ internal fun poseFor(
  */
 private fun heroPose(pose: Array<Quaternionf>, breath: Float, phase: Float, attacking: Boolean) {
     var shoulder = 0.05f
-    var elbow = 1.35f
+    // В стойке рука почти опущена: клинок висит вдоль бедра в стороне от
+    // щита. Прежний сильный сгиб локтя выносил меч вперёд на уровень груди,
+    // и он ложился поперёк щита — фигура читалась несущей шест.
+    var elbow = 0.42f
     var wrist = 0.02f
     var twist = 0f
     var lean = 0f
@@ -140,7 +143,7 @@ private fun heroPose(pose: Array<Quaternionf>, breath: Float, phase: Float, atta
             phase < 0.334f -> {
                 val t = easeOut(phase / 0.334f)
                 shoulder = lerp(0.05f, 0.25f, t)
-                elbow = lerp(1.35f, 1.75f, t)
+                elbow = lerp(0.42f, 1.75f, t)
                 wrist = lerp(0.02f, 0.35f, t)
                 twist = lerp(0f, -0.42f, t)
                 lean = lerp(0f, 0.10f, t)
@@ -165,7 +168,7 @@ private fun heroPose(pose: Array<Quaternionf>, breath: Float, phase: Float, atta
             else -> {
                 val t = easeOut((phase - 0.714f) / 0.286f)
                 shoulder = lerp(1.30f, 0.05f, t)
-                elbow = lerp(0.30f, 1.35f, t)
+                elbow = lerp(0.30f, 0.42f, t)
                 wrist = lerp(-0.20f, 0.02f, t)
                 twist = lerp(0.38f, 0f, t)
                 lean = lerp(-0.16f, 0f, t)

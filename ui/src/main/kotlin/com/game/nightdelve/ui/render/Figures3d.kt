@@ -548,19 +548,24 @@ internal object Wisp {
 
 /** Все фигуры проекта: выбор по id врага, как в 2D. */
 internal object Figures3d {
-    fun hero(): Mannequin = Hero.mannequin
+    /**
+     * Фигуры берутся из `models/`, если рядом с игрой лежат модели:
+     * тогда на арене те же тела, что на листе спрайтов. Примитивы ниже
+     * остаются запасным путём — без файлов игра всё равно поднимается.
+     */
+    fun hero(): Mannequin = GltfRig.mannequin(FigureKind.HERO) ?: Hero.mannequin
 
     fun enemy(id: String): Mannequin = when (id) {
-        "frost-warden" -> Warden.mannequin
-        "gale-wisp" -> Wisp.mannequin
-        else -> Crawler.mannequin
+        "frost-warden" -> GltfRig.mannequin(FigureKind.WARDEN) ?: Warden.mannequin
+        "gale-wisp" -> GltfRig.mannequin(FigureKind.WISP) ?: Wisp.mannequin
+        else -> GltfRig.mannequin(FigureKind.CRAWLER) ?: Crawler.mannequin
     }
 
     /** Все виды: по ним идут проверки геометрии и лист фигур. */
     fun all(): List<Mannequin> = listOf(
-        Hero.mannequin,
-        Crawler.mannequin,
-        Warden.mannequin,
-        Wisp.mannequin,
+        hero(),
+        enemy(""),
+        enemy("frost-warden"),
+        enemy("gale-wisp"),
     )
 }
