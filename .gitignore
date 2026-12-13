@@ -42,3 +42,6 @@ out/
 *.out
 shot-*.png
 crop-*.png
+
+### локальная обвязка агента ###
+opencode.json
