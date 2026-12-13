@@ -46,3 +46,6 @@ crop-*.png
 ### локальная обвязка агента ###
 opencode.json
 .opencode/skills/
+
+### питон-кеш инструментов ###
+__pycache__/
