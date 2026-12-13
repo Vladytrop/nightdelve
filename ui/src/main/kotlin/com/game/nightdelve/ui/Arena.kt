@@ -26,6 +26,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.Image
+import com.game.nightdelve.ui.render.SceneState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -72,7 +79,7 @@ private const val LUNGE_SECONDS = 0.30f
  * списка эффектов (числа, лечение) и текущего набора статусов на каждом юните.
  */
 @Composable
-fun BattleArena(
+internal fun BattleArena(
     modifier: Modifier = Modifier,
     heroId: String,
     heroElement: Element,
@@ -89,7 +96,42 @@ fun BattleArena(
     outcome: Outcome?,
     heroDead: Boolean,
     enemyDead: Boolean,
+    gl: GlArena? = null,
 ) {
+    val frame3d = gl?.frame
+
+    // 3D поднимается один раз и живёт до закрытия экрана: инициализация GL
+    // занимает десятки миллисекунд, повторять её на каждый кадр нельзя.
+    LaunchedEffect(gl) {
+        gl?.start()
+    }
+
+    // Запрос кадра и публикация идут каждый кадр Compose, а не только когда
+    // кадр уже есть: иначе получается блокировка «нет кадра — нет запроса».
+    SideEffect {
+        if (gl != null && gl.error == null) {
+            gl.request(
+                SceneState(
+                    clock = clock,
+                    enemyId = enemyId,
+                    heroRim = Palette.steel.toArgb(),
+                    enemyRim = elementColor(enemyElement).toArgb(),
+                    heroAccent = elementColor(heroElement).toArgb(),
+                    enemyAccent = elementColor(enemyElement).toArgb(),
+                    heroMass = heroMass().toArgb(),
+                    enemyMass = elementMass(enemyElement).toArgb(),
+                    heroAttackAt = if (actorId == heroId) actorAt else 0L,
+                    enemyAttackAt = if (actorId == enemyId) actorAt else 0L,
+                    heroDead = heroDead,
+                    enemyDead = enemyDead,
+                    heroFlash = flashAlpha(fx, heroId, clock),
+                    enemyFlash = flashAlpha(fx, enemyId, clock),
+                ),
+            )
+            gl.publish()
+        }
+    }
+
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
@@ -101,10 +143,27 @@ fun BattleArena(
                 ),
             ),
     ) {
+        if (frame3d != null) {
+            // Кадр GL растягивается на арену; оверлеи ниже остаются Compose
+            // и лежат поверх, поэтому числа урона и шкалы не размываются.
+            Image(
+                bitmap = frame3d,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { gl.resize(it.width, it.height) },
+            )
+        }
+
         Canvas(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
+
+            // 3D уже нарисовал пол, фигуры и их тени: плоские слои не дублируем,
+            // иначе поверх объёма ляжет прежняя заливка.
+            val threeD = frame3d != null
 
             val groundY = h * 0.78f
             val scale = (h / 210f).coerceIn(0.9f, 2.6f)
@@ -122,46 +181,50 @@ fun BattleArena(
             translate(shakeX, shakeY) {
                 // Пол: полоса у ног светлее комнаты и гаснет к низу и к краям.
                 val floorY = groundY - 6f * scale
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.28f to Palette.surfaceRaised.copy(alpha = 0.40f),
-                        0.7f to Palette.surface.copy(alpha = 0.14f),
-                        1f to Color.Transparent,
-                        startY = floorY - 34f * scale,
-                        endY = h,
-                    ),
-                    topLeft = Offset(0f, floorY - 34f * scale),
-                    size = Size(w, h - floorY + 34f * scale),
-                )
-
-                // Пятно света на полу: кромка фигур читается только на нём.
-                val podiumRadius = w * 0.58f
-                val podiumCenter = Offset(w / 2f, groundY + 4f * scale)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Palette.podium,
-                            Palette.podium.copy(alpha = 0.45f),
-                            Color.Transparent,
+                if (!threeD) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.28f to Palette.surfaceRaised.copy(alpha = 0.40f),
+                            0.7f to Palette.surface.copy(alpha = 0.14f),
+                            1f to Color.Transparent,
+                            startY = floorY - 34f * scale,
+                            endY = h,
                         ),
-                        center = podiumCenter,
-                        radius = podiumRadius,
-                    ),
-                    radius = podiumRadius,
-                    center = podiumCenter,
-                )
+                        topLeft = Offset(0f, floorY - 34f * scale),
+                        size = Size(w, h - floorY + 34f * scale),
+                    )
 
-                // Туман у пола: слой между полом и фигурами.
-                drawFloorFog(w, groundY, scale)
+                    // Пятно света на полу: кромка фигур читается только на нём.
+                    val podiumRadius = w * 0.58f
+                    val podiumCenter = Offset(w / 2f, groundY + 4f * scale)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Palette.podium,
+                                Palette.podium.copy(alpha = 0.45f),
+                                Color.Transparent,
+                            ),
+                            center = podiumCenter,
+                            radius = podiumRadius,
+                        ),
+                        radius = podiumRadius,
+                        center = podiumCenter,
+                    )
+
+                    // Туман у пола: слой между полом и фигурами.
+                    drawFloorFog(w, groundY, scale)
+                }
 
                 // Пыль в воздухе — позади фигур, чтобы не лезть на кромку.
                 drawAir(w, h, groundY, enemyElement, clock)
 
                 // Тени контакта: мягкий ореол и плотное ядро, сдвинутые против света.
                 val shadowShift = -LIGHT.x * 9f * scale
-                drawContactShadow(heroBase, 40f * scale, 10f * scale, shadowShift)
-                drawContactShadow(enemyBase, 56f * scale, 12f * scale, shadowShift)
+                if (!threeD) {
+                    drawContactShadow(heroBase, 40f * scale, 10f * scale, shadowShift)
+                    drawContactShadow(enemyBase, 56f * scale, 12f * scale, shadowShift)
+                }
 
                 val breathe = sin(clock / 720.0).toFloat() * 2.4f * scale
 
@@ -180,16 +243,18 @@ fun BattleArena(
                 val enemySink = if (enemyDead) 12f * scale else 0f
 
                 // Ореол стихии приглушён: главным ярким элементом должна быть кромка.
-                drawGlow(
-                    center = Offset(heroBase.x + heroLunge, heroBase.y - 56f * scale),
-                    radius = 128f * scale,
-                    color = elementColor(heroElement),
-                )
-                drawGlow(
-                    center = Offset(enemyBase.x + enemyLunge, enemyBase.y + Figures.enemy(enemyId).glowY * scale),
-                    radius = 128f * scale,
-                    color = elementColor(enemyElement),
-                )
+                if (!threeD) {
+                    drawGlow(
+                        center = Offset(heroBase.x + heroLunge, heroBase.y - 56f * scale),
+                        radius = 128f * scale,
+                        color = elementColor(heroElement),
+                    )
+                    drawGlow(
+                        center = Offset(enemyBase.x + enemyLunge, enemyBase.y + Figures.enemy(enemyId).glowY * scale),
+                        radius = 128f * scale,
+                        color = elementColor(enemyElement),
+                    )
+                }
 
                 drawStatusAura(
                     Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
@@ -200,28 +265,30 @@ fun BattleArena(
                     scale, enemyStatuses,
                 )
 
-                drawFigure(
-                    figure = Figures.delver,
-                    base = Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
-                    scale = scale,
-                    rim = Palette.steel,
-                    mass = heroMass(),
-                    accent = elementColor(heroElement),
-                    flash = heroFlash,
-                    dead = heroDead,
-                    clock = clock,
-                )
-                drawFigure(
-                    figure = Figures.enemy(enemyId),
-                    base = Offset(enemyBase.x + enemyLunge, enemyBase.y + breathe * 0.8f + enemySink),
-                    scale = scale,
-                    rim = elementColor(enemyElement),
-                    mass = elementMass(enemyElement),
-                    accent = elementColor(enemyElement),
-                    flash = enemyFlash,
-                    dead = enemyDead,
-                    clock = clock,
-                )
+                if (!threeD) {
+                    drawFigure(
+                        figure = Figures.delver,
+                        base = Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
+                        scale = scale,
+                        rim = Palette.steel,
+                        mass = heroMass(),
+                        accent = elementColor(heroElement),
+                        flash = heroFlash,
+                        dead = heroDead,
+                        clock = clock,
+                    )
+                    drawFigure(
+                        figure = Figures.enemy(enemyId),
+                        base = Offset(enemyBase.x + enemyLunge, enemyBase.y + breathe * 0.8f + enemySink),
+                        scale = scale,
+                        rim = elementColor(enemyElement),
+                        mass = elementMass(enemyElement),
+                        accent = elementColor(enemyElement),
+                        flash = enemyFlash,
+                        dead = enemyDead,
+                        clock = clock,
+                    )
+                }
 
                 // Дуга замаха: след оружия по ходу рывка. Гаснет к концу, поэтому
                 // не остаётся постоянной аркой над ареной.

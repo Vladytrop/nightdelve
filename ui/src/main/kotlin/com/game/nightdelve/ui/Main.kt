@@ -42,6 +42,13 @@ fun main() = application {
         }
 
         val silhouettes = remember { System.getenv("NIGHTDELVE_SILHOUETTES") != null }
+        val poseSheet = remember { System.getenv("NIGHTDELVE_POSES") != null }
+        // 3D-арена живёт всё время работы приложения: контекст GL дорог,
+        // и пересоздавать его на каждый бой незачем.
+        val glArena = remember { GlArena() }
+        DisposableEffect(glArena) {
+            onDispose { glArena.dispose() }
+        }
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
         var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
         var charms by remember { mutableStateOf(content.charms().take(Loadout.CHARM_SLOTS)) }
@@ -65,6 +72,8 @@ fun main() = application {
             Box(Modifier.fillMaxSize().background(Palette.background)) {
                 if (silhouettes) {
                     SilhouetteSheet()
+                } else if (poseSheet) {
+                    PoseSheet()
                 } else when (val current = screen) {
                     Screen.Setup -> SetupScreen(
                         content = content,
@@ -107,6 +116,7 @@ fun main() = application {
                         config = current.config,
                         result = current.result,
                         onDone = { screen = Screen.Result(current.config, current.result) },
+                        gl = glArena,
                     )
 
                     is Screen.Result -> ResultScreen(

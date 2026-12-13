@@ -38,11 +38,12 @@ import com.game.nightdelve.core.element.Element
 import kotlinx.coroutines.delay
 
 @Composable
-fun BattleScreen(
+internal fun BattleScreen(
     content: ContentLibrary,
     config: RunConfig,
     result: CombatEngine.BattleResult,
     onDone: () -> Unit,
+    gl: GlArena? = null,
 ) {
     val events = result.events()
     var index by remember(result) { mutableStateOf(0) }
@@ -182,6 +183,7 @@ fun BattleScreen(
             outcome = if (frame.finished) result.outcome() else null,
             heroDead = (frame.hp[hero.id()] ?: 1) <= 0,
             enemyDead = (frame.hp[enemy.id()] ?: 1) <= 0,
+            gl = gl,
         )
 
         UnitBar(
