@@ -45,3 +45,4 @@ crop-*.png
 
 ### локальная обвязка агента ###
 opencode.json
+.opencode/skills/
