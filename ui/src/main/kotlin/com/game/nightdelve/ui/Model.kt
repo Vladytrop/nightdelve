@@ -33,6 +33,7 @@ data class Frame(
     val lastTechniqueId: String?,
     val lastActorId: String?,
     val statuses: Map<String, Set<StatusKind>>,
+    val gauges: Map<String, Int>,
     val finished: Boolean,
 )
 
@@ -64,6 +65,7 @@ fun replay(
     val feed = ArrayList<String>()
     val turns = mutableMapOf<String, MutableMap<StatusKind, Int>>()
     val shields = mutableMapOf<String, Int>()
+    val gauges = mutableMapOf<String, Int>()
     var lastTechnique: String? = null
     var lastActor: String? = null
     var finished = false
@@ -72,6 +74,8 @@ fun replay(
         when (val event = events[i]) {
             is CombatEvent.TurnBegan -> {
                 lastActor = event.actorId()
+                gauges.clear()
+                gauges.putAll(event.gauges())
                 val own = turns[event.actorId()]
                 if (own != null) {
                     val iterator = own.entries.iterator()
@@ -140,7 +144,7 @@ fun replay(
         }
     }
 
-    return Frame(hp, feed.takeLast(60), lastTechnique, lastActor, statuses, finished)
+    return Frame(hp, feed.takeLast(60), lastTechnique, lastActor, statuses, gauges, finished)
 }
 
 /** Характеристики героя с учётом амулетов — до боя. */

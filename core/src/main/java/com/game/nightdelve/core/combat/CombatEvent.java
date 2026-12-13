@@ -12,8 +12,18 @@ public sealed interface CombatEvent
         CombatEvent.Healed, CombatEvent.StatusApplied, CombatEvent.BurnTicked,
         CombatEvent.ShieldAbsorbed, CombatEvent.UnitDefeated, CombatEvent.BattleEnded {
 
-    /** Начало хода юнита. {@code action} — сквозной номер действия в бою. */
-    record TurnBegan(int action, String actorId, String actorName) implements CombatEvent {
+    /**
+     * Начало хода юнита. {@code action} — сквозной номер действия в бою,
+     * {@code gauges} — накопленное действие каждого живого юнита на этот момент
+     * (шкала 0..{@link CombatEngine#ACTION_GAUGE}). UI рисует по ним полосы,
+     * поэтому игрок видит, почему быстрый юнит бьёт чаще.
+     */
+    record TurnBegan(int action, String actorId, String actorName,
+                     java.util.Map<String, Integer> gauges) implements CombatEvent {
+
+        public TurnBegan {
+            gauges = java.util.Map.copyOf(gauges);
+        }
     }
 
     /** Использована техника. {@code fallback} — это базовая атака вместо техники. */

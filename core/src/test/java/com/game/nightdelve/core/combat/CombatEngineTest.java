@@ -120,6 +120,28 @@ class CombatEngineTest {
     }
 
     @Test
+    void turnBeganReportsGaugesForUi() {
+        Loadout loadout = loadout("ember-slash", "gale-cut", "bone-break", "frost-lance",
+                "bloodthirst", "thick-hide");
+        EnemyTemplate template = CONTENT.enemy("ash-crawler").orElseThrow();
+        Combatant hero = Combatant.hero(CONTENT.hero(), loadout);
+        Combatant enemy = Combatant.enemy(template, CONTENT.techniquesOf(template));
+
+        var state = CombatState.start(9, hero, enemy);
+        var step = engine.step(state);
+
+        TurnBegan began = step.events().stream()
+                .filter(TurnBegan.class::isInstance)
+                .map(TurnBegan.class::cast)
+                .findFirst()
+                .orElseThrow();
+
+        // Шкалы обоих юнитов видны UI, а действующий накопил полную шкалу.
+        assertThat(began.gauges()).containsKeys(hero.id(), enemy.id());
+        assertThat(began.gauges().get(began.actorId())).isEqualTo(CombatEngine.ACTION_GAUGE);
+    }
+
+    @Test
     void loadoutRequiresExactlyFourTechniquesAndTwoCharms() {
         List<Technique> techniques = CONTENT.techniques();
         List<Charm> charms = CONTENT.charms();

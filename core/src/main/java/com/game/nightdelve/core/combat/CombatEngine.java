@@ -25,7 +25,7 @@ import java.util.List;
 public final class CombatEngine {
 
     /** Шкала действий: юнит действует, накопив 10000. */
-    static final int ACTION_GAUGE = 10_000;
+    public static final int ACTION_GAUGE = 10_000;
 
     private static final int VARIANCE_PERCENT = 10;
 
@@ -87,10 +87,17 @@ public final class CombatEngine {
         }
         ctx.state = new CombatState(state.seed(), state.rng(), advanced, state.actions(),
                 state.actionLimit(), null);
+        // Снимок шкал до списания: актёр окажется на 10000, остальные — ниже.
+        java.util.Map<String, Integer> gauges = new java.util.LinkedHashMap<>();
+        for (Combatant unit : advanced) {
+            if (unit.alive()) {
+                gauges.put(unit.id(), Math.min(ACTION_GAUGE, unit.actionValue()));
+            }
+        }
         String actorId = actor.id();
         ctx.replace(ctx.unit(actorId).withActionValue(ctx.unit(actorId).actionValue() - ACTION_GAUGE));
         actor = ctx.unit(actorId);
-        events.add(new TurnBegan(state.actions() + 1, actor.id(), actor.name()));
+        events.add(new TurnBegan(state.actions() + 1, actor.id(), actor.name(), gauges));
 
         // 2. Горение в начале своего хода.
         int burn = actor.statusMagnitude(StatusKind.BURN);

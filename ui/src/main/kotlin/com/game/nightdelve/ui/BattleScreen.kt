@@ -1,6 +1,8 @@
 package com.game.nightdelve.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +18,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.game.nightdelve.core.combat.CombatEngine
+import com.game.nightdelve.core.combat.CombatEvent
 import com.game.nightdelve.core.content.ContentLibrary
 import com.game.nightdelve.core.element.Element
 import kotlinx.coroutines.delay
@@ -42,11 +47,28 @@ fun BattleScreen(
     val events = result.events()
     var index by remember(result) { mutableStateOf(0) }
     var speed by remember(result) { mutableStateOf(1) }
+    var clock by remember(result) { mutableStateOf(0L) }
+    val fx = remember(result) { mutableStateListOf<ArenaFx>() }
+    var fxKey by remember(result) { mutableStateOf(0L) }
+    var actorId by remember(result) { mutableStateOf<String?>(null) }
+    var actorAt by remember(result) { mutableStateOf(0L) }
+    var prevIndex by remember(result) { mutableStateOf(0) }
 
     val hero = remember(result) { result.finalState().hero().orElseThrow() }
     val enemy = remember(result) { result.finalState().opponentOf(hero.id()).orElseThrow() }
     val names = mapOf(hero.id() to hero.name(), enemy.id() to enemy.name())
     val startHp = mapOf(hero.id() to hero.maxHp(), enemy.id() to enemy.maxHp())
+
+    // Часы анимации: один кадровый цикл на весь экран.
+    LaunchedEffect(result) {
+        while (true) {
+            withFrameNanos { clock = it / 1_000_000L }
+            val expired = fx.filter { clock - it.at > 1_200L }
+            if (expired.isNotEmpty()) {
+                fx.removeAll(expired)
+            }
+        }
+    }
 
     LaunchedEffect(result, speed) {
         while (index < events.size) {
@@ -57,7 +79,45 @@ fun BattleScreen(
 
     val frame = remember(events, index) { replay(events, index, startHp, names, startHp) }
 
+    val heroGauge by animateFloatAsState(
+        targetValue = (frame.gauges[hero.id()] ?: 0) / CombatEngine.ACTION_GAUGE.toFloat(),
+        animationSpec = tween(durationMillis = if (speed > 1) 90 else 260),
+        label = "heroGauge",
+    )
+    val enemyGauge by animateFloatAsState(
+        targetValue = (frame.gauges[enemy.id()] ?: 0) / CombatEngine.ACTION_GAUGE.toFloat(),
+        animationSpec = tween(durationMillis = if (speed > 1) 90 else 260),
+        label = "enemyGauge",
+    )
+
     LaunchedEffect(index) {
+        val now = clock
+        if (index == prevIndex + 1) {
+            when (val event = events.getOrNull(index - 1)) {
+                is CombatEvent.TechniqueUsed -> {
+                    actorId = event.actorId()
+                    actorAt = now
+                }
+                is CombatEvent.DamageDealt -> {
+                    fxKey += 1
+                    fx += HitFx(now, event.targetId(), fxKey, event.amount(), event.elementMultiplierPercent())
+                }
+                is CombatEvent.BurnTicked -> {
+                    fxKey += 1
+                    fx += HitFx(now, event.targetId(), fxKey, event.amount(), 100)
+                }
+                is CombatEvent.Healed -> if (event.amount() > 0) {
+                    fxKey += 1
+                    fx += HealFx(now, event.actorId(), fxKey, event.amount())
+                }
+                else -> Unit
+            }
+        } else if (index > prevIndex + 1) {
+            // Пропуск: эффекты не плодим, просто гасим рывок.
+            actorId = null
+        }
+        prevIndex = index
+
         if (index >= events.size) {
             delay(600)
             onDone()
@@ -105,25 +165,24 @@ fun BattleScreen(
             color = Palette.danger,
         )
 
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Palette.surface)
-                .padding(14.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                frame.feed.forEach { line ->
-                    Text(
-                        line,
-                        color = if (line.startsWith(" ")) Palette.muted else Palette.text,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-        }
+        BattleArena(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            heroId = hero.id(),
+            heroElement = hero.element(),
+            enemyId = enemy.id(),
+            enemyElement = enemy.element(),
+            heroStatuses = frame.statuses[hero.id()] ?: emptySet(),
+            enemyStatuses = frame.statuses[enemy.id()] ?: emptySet(),
+            heroGauge = heroGauge,
+            enemyGauge = enemyGauge,
+            fx = fx,
+            clock = clock,
+            actorId = actorId,
+            actorAt = actorAt,
+            outcome = if (frame.finished) result.outcome() else null,
+            heroDead = (frame.hp[hero.id()] ?: 1) <= 0,
+            enemyDead = (frame.hp[enemy.id()] ?: 1) <= 0,
+        )
 
         UnitBar(
             name = hero.name(),
