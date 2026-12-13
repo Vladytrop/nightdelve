@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.FilterQuality
 import com.game.nightdelve.ui.render.SceneState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -167,6 +168,9 @@ internal fun BattleArena(
                 bitmap = frame3d,
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
+                // Пиксельный режим: кадр меньше арены, растягивать его надо
+                // без сглаживания, иначе пиксели превращаются в кашу.
+                filterQuality = if (gl.pixelated) FilterQuality.None else FilterQuality.Low,
                 modifier = Modifier.fillMaxSize(),
             )
         }

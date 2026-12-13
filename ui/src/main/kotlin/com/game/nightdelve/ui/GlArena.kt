@@ -12,6 +12,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 /**
  * Мост между ареной и 3D-рендером.
@@ -36,6 +37,20 @@ internal class GlArena {
     private val pending = AtomicReference<FrameData?>(null)
     private var scene: GlScene? = null
     private var attempted = false
+
+    /**
+     * Пиксельный режим: кадр рисуется в маленьком разрешении и растягивается
+     * на арену без сглаживания. Целевая ширина задаётся флагом
+     * `NIGHTDELVE_PIXEL` (например `320`), `0` — обычный рендер.
+     *
+     * <p>Кратно целому: пиксель должен быть квадратным и одинаковым, иначе
+     * картинка «плывёт» и читается размытием, а не пиксель-артом.
+     */
+    private val pixelWidth: Int =
+        System.getenv("NIGHTDELVE_PIXEL")?.toIntOrNull()?.coerceIn(120, 1600) ?: 0
+
+    /** Растягивать ли кадр без сглаживания. */
+    val pixelated: Boolean get() = pixelWidth > 0
 
     // Размер приходит от layout раньше, чем поднимается GL: если потерять его,
     // рендер навсегда останется с нулевым кадром. Поэтому запоминаем.
@@ -72,10 +87,29 @@ internal class GlArena {
         scene = created
         // Размер, пришедший до готовности GL, применяется сразу после старта.
         if (pendingWidth > 0 && pendingHeight > 0) {
-            created.resize(pendingWidth, pendingHeight)
+            created.resize(renderWidth(pendingWidth), renderHeight(pendingHeight))
         }
         return true
     }
+
+    /**
+     * Во сколько раз уменьшается кадр в пиксельном режиме: целое число, чтобы
+     * пиксель на экране был квадратным.
+     *
+     * <p>Округление, а не отбрасывание: при ширине арены 1104 и цели 560
+     * целочисленное деление дало бы шаг 1, и пиксельного режима не было бы
+     * вовсе — кадр остался бы полного разрешения.
+     */
+    private fun pixelScale(width: Int): Int =
+        if (pixelWidth > 0) {
+            (width.toFloat() / pixelWidth).roundToInt().coerceAtLeast(1)
+        } else {
+            1
+        }
+
+    private fun renderWidth(width: Int): Int = width / pixelScale(width)
+
+    private fun renderHeight(height: Int): Int = height / pixelScale(pendingWidth)
 
     /** Забирает готовые пиксели и собирает картинку. Только UI-поток. */
     fun publish() {
@@ -101,7 +135,7 @@ internal class GlArena {
         if (width <= 0 || height <= 0) return
         pendingWidth = width
         pendingHeight = height
-        scene?.resize(width, height)
+        scene?.resize(renderWidth(width), renderHeight(height))
     }
 
     fun dispose() {
