@@ -151,7 +151,7 @@ private fun explain(outcome: Outcome, analysis: BattleAnalysis): String {
             "защитных или подними стихийное преимущество."
     }
     if (analysis.disadvantageHits() > analysis.advantageHits()) {
-        return "Стихия работала против тебя: ${analysis.disadvantageHits()} ударов по ×0.75 " +
+        return "Стихия работала против тебя: ${analysis.disadvantageHits()} ударов по ×0.65 " +
             "против ${analysis.advantageHits()} по ×1.30. Смени школу техник под стихию врага."
     }
     if (analysis.fallbackAttacks() >= 4) {

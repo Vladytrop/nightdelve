@@ -236,7 +236,7 @@ private fun FloatingFx(item: ArenaFx, clock: Long) {
         is HitFx -> {
             val color = when {
                 item.multiplier >= 130 -> Palette.gold
-                item.multiplier <= 75 -> Palette.muted
+                item.multiplier <= 65 -> Palette.muted
                 else -> Palette.text
             }
             Text(

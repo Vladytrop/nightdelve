@@ -30,11 +30,11 @@ public enum Element {
         };
     }
 
-    /** Множитель урона в процентах: 130 при преимуществе, 75 при невыгодной стихии, иначе 100. */
+    /** Множитель урона в процентах: 130 при преимуществе, 65 при невыгодной стихии, иначе 100. */
     public int multiplierPercentAgainst(Element target) {
         if (beats() == target) {
             return 130;
         }
-        return target.beats() == this ? 75 : 100;
+        return target.beats() == this ? 65 : 100;
     }
 }

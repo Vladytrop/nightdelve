@@ -12,7 +12,7 @@
 
 ## Phase 2: Модель боя (пакет `core/combat`)
 
-- [x] T004 [P] `Element` с множителями 130/100/75 — `core/.../element/Element.java`
+- [x] T004 [P] `Element` с множителями 130/100/65 — `core/.../element/Element.java`
 - [x] T005 [P] `Rng` (SplitMix64, неизменяемый) — `core/.../combat/Rng.java`
 - [x] T006 `Effect` (sealed: Damage/Heal/Status) и `Technique` — `core/.../content/`
 - [x] T007 `Charm`, `HeroProfile`, `EnemyTemplate` — `core/.../content/`
