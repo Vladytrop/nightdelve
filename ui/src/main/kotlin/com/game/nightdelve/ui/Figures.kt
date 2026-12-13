@@ -12,10 +12,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
-import com.game.nightdelve.core.element.Element
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -43,11 +43,22 @@ internal class Figure(
     val seams: List<Seam> = emptyList(),
     val accents: List<Path> = emptyList(),
     val gold: List<Path> = emptyList(),
+    /**
+     * Провалы внутри тела: проём капюшона, щели. Рисуются темнее массы —
+     * это не грань, а место, куда свет не попадает.
+     */
+    val hollows: List<Path> = emptyList(),
     /** Высота центра ореола стихии в локальных единицах. */
     val glowY: Float = -60f,
     /** Вихрь крутит орбиты и искры — единственная фигура с живой анимацией. */
     val orbits: Boolean = false,
-)
+) {
+    /**
+     * Габариты контура: от них считаются градиент кромки и объём. Считаются
+     * один раз — путь не меняется.
+     */
+    val bounds: Rect by lazy { outline.getBounds() }
+}
 
 private fun build(block: Path.() -> Unit): Path = Path().apply(block)
 
@@ -126,9 +137,11 @@ internal object Figures {
 
         val hood = build {
             moveTo(headC.x - headR * 1.05f, headC.y + headR * 0.55f)
-            quadraticTo(headC.x - headR * 1.15f, headC.y - headR * 0.75f, headC.x - headR * 0.15f, headC.y - headR * 1.32f)
-            lineTo(headC.x + headR * 0.75f, headC.y - headR * 1.1f)
-            quadraticTo(headC.x + headR * 1.1f, headC.y - headR * 0.2f, headC.x + headR * 0.95f, headC.y + headR * 0.6f)
+            quadraticTo(headC.x - headR * 1.2f, headC.y - headR * 0.8f, headC.x - headR * 0.9f, headC.y - headR * 1.1f)
+            // Острый верх капюшона: без него голова читается шлемом.
+            lineTo(headC.x - headR * 0.2f, headC.y - headR * 1.55f)
+            lineTo(headC.x + headR * 0.55f, headC.y - headR * 1.15f)
+            quadraticTo(headC.x + headR * 1.15f, headC.y - headR * 0.2f, headC.x + headR * 0.95f, headC.y + headR * 0.6f)
             lineTo(headC.x + headR * 0.2f, headC.y + headR * 0.95f)
             close()
         }
@@ -182,17 +195,25 @@ internal object Figures {
 
         Figure(
             outline = outline,
-            details = listOf(lining, faceOpening),
+            details = listOf(lining),
+            hollows = listOf(faceOpening),
             seams = listOf(
-                Seam(segment(-15f, -68f, 18f, -55f), 3f),
+                // Складки у подола: одна длинная диагональ через весь плащ
+                // читалась случайной царапиной.
+                Seam(segment(-14f, -62f, -18f, -45f), 2.4f),
+                Seam(segment(14f, -60f, 18f, -44f), 2.2f),
             ),
             accents = listOf(
                 capsule(Offset(headC.x + 1f, headC.y + 1f), Offset(headC.x + 5f, headC.y + 0.5f), 1.1f),
             ),
             gold = listOf(
-                capsule(Offset(29f, -88f), Offset(37f, -137f), 1.7f),
-                capsule(Offset(23f, -89f), Offset(35f, -86f), 1.6f),
-                capsule(Offset(27f, -84f), Offset(24f, -77f), 1.6f),
+                // Клинок сужается к острию: ровная капсула читалась палочкой.
+                tendril(31f, -88f, 36.5f, -132f, 6.2f, 0.8f, 0f),
+                // Гарда и рукоять.
+                capsule(Offset(24.5f, -90f), Offset(39.5f, -87.5f), 1.9f),
+                capsule(Offset(30.5f, -87f), Offset(26.5f, -76f), 1.9f),
+                // Яблоко рукояти.
+                oval(26f, -76f, 2.2f, 2.2f),
             ),
             glowY = -56f,
         )
@@ -269,20 +290,22 @@ internal object Figures {
             12f, chestTop + 2f,
         )
         // Щит-башня: плоский верх и скруглённый низ, а не овал — овал читался обручем.
+        // Прижат к телу: щит на отлёте читался отдельной коробкой рядом с фигурой.
         val shield = build {
-            moveTo(-60f, -94f)
-            lineTo(-28f, -94f)
-            lineTo(-28f, -58f)
-            quadraticTo(-44f, -38f, -60f, -58f)
+            moveTo(-52f, -96f)
+            lineTo(-24f, -96f)
+            lineTo(-24f, -56f)
+            quadraticTo(-38f, -34f, -52f, -56f)
             close()
         }
-        val shieldArm = capsule(Offset(-19f, -86f), Offset(-34f, -76f), 3.6f)
-        val spear = capsule(Offset(26f, 0f), Offset(33f, -140f), 1.7f)
-        // Наконечник: тонкий и узкий, иначе читается флажком на древке.
+        val shieldArm = capsule(Offset(-20f, -84f), Offset(-26f, -78f), 4.2f)
+        val spear = capsule(Offset(26f, 0f), Offset(31f, -118f), 1.8f)
+        // Наконечник: короткий ромб, иначе читается иглой на древке.
         val blade = build {
-            moveTo(32f, -136f)
-            lineTo(33f, -158f)
-            lineTo(34.2f, -136f)
+            moveTo(29f, -114f)
+            lineTo(31f, -136f)
+            lineTo(33.2f, -114f)
+            lineTo(31f, -108f)
             close()
         }
 
@@ -300,12 +323,11 @@ internal object Figures {
                 Seam(segment(-12f, -80f, 12f, -80f), 2f),
                 Seam(segment(0f, -122f, 0f, -129f), 3.5f),
                 // На щите — поперечная полоса и обод, а не кольцо.
-                Seam(segment(-57f, -80f, -31f, -80f), 2.4f),
-                Seam(segment(-44f, -88f, -44f, -48f), 2.2f),
-                Seam(segment(-22f, -88f, -22f, -46f), 2f),
+                Seam(segment(-49f, -82f, -27f, -82f), 2.4f),
+                Seam(segment(-38f, -90f, -38f, -46f), 2.2f),
             ),
             accents = listOf(oval(-6f, -101.5f, 2.2f, 2.2f)),
-            gold = listOf(oval(-44f, -64f, 4.2f, 4.2f)),
+            gold = listOf(oval(-38f, -62f, 4f, 4f)),
             glowY = -72f,
         )
     }
@@ -324,8 +346,9 @@ internal object Figures {
         Figure(
             outline = union(crescent, curl, wispA, wispB),
             accents = listOf(
-                oval(2f, -74f, 7.5f, 7.5f),
-                oval(-6f, -82f, 2.4f, 2.4f),
+                // Ядро в просвете серпа: меньше и тише, иначе закрывает собою серп.
+                oval(2f, -74f, 5.2f, 5.2f),
+                oval(-8f, -84f, 1.8f, 1.8f),
             ),
             glowY = -78f,
             orbits = true,
@@ -345,78 +368,137 @@ private val LIGHT_UNIT: Offset by lazy {
     Offset(LIGHT.x / len, LIGHT.y / len)
 }
 
-/** Градиент кромки: светло со стороны `LIGHT`, почти прозрачно с противоположной. */
-private fun rimBrush(color: Color, alpha: Float): Brush {
-    val reach = 96f
+/**
+ * Кромка двумя проходами. Широкий проход даёт мягкое ребро, узкий — горячее
+ * ядро на освещённой стороне. Ось градиента идёт по габаритам фигуры: если
+ * брать координаты «на глаз», у маленькой фигуры весь контур попадает в
+ * светлую часть градиента и ребро светится ровным неоном.
+ */
+private fun rimWideBrush(bounds: Rect, color: Color, alpha: Float): Brush {
+    val start = Offset(bounds.left, bounds.top)
+    val end = Offset(bounds.right, bounds.bottom)
     return Brush.linearGradient(
-        0f to color.copy(alpha = alpha),
-        0.45f to color.copy(alpha = alpha * 0.9f),
-        1f to color.copy(alpha = alpha * 0.4f),
-        start = Offset(LIGHT_UNIT.x * reach, LIGHT_UNIT.y * reach * 1.6f),
-        end = Offset(-LIGHT_UNIT.x * reach, -LIGHT_UNIT.y * reach * 1.6f),
+        0f to lerp(color, Color.White, 0.30f).copy(alpha = alpha),
+        0.16f to color.copy(alpha = alpha),
+        0.52f to color.copy(alpha = alpha * 0.34f),
+        1f to color.copy(alpha = alpha * 0.14f),
+        start = start,
+        end = end,
+    )
+}
+
+private fun rimCoreBrush(bounds: Rect, color: Color, alpha: Float): Brush {
+    val start = Offset(bounds.left, bounds.top)
+    val end = Offset(bounds.right, bounds.bottom)
+    return Brush.linearGradient(
+        0f to lerp(color, Color.White, 0.62f).copy(alpha = alpha),
+        0.26f to color.copy(alpha = alpha),
+        0.66f to color.copy(alpha = alpha * 0.10f),
+        1f to color.copy(alpha = 0f),
+        start = start,
+        end = end,
     )
 }
 
 /**
- * Рисует фигуру тремя проходами: тёмная подложка, кромка света, масса.
+ * Объём внутри силуэта: контур служит маской, а свет ложится линейным
+ * градиентом вдоль `LIGHT` — освещённая сторона светлее, теневая уходит в
+ * черноту. Радиальный градиент из центра давал ровное пятно: на тонких лапах и
+ * копье он не читался, и фигура выглядела полой обводкой.
+ */
+private fun DrawScope.drawVolume(outline: Path, bounds: Rect, mass: Color, rim: Color) {
+    clipPath(outline) {
+        drawRect(
+            brush = Brush.linearGradient(
+                // Светлая сторона поднимается к кромке лишь немного: если объём
+                // довести до цвета комнаты, тело растворяется в фоне.
+                0f to lerp(mass, rim, 0.10f),
+                0.40f to mass,
+                0.74f to lerp(mass, Color.Black, 0.40f),
+                1f to lerp(mass, Color.Black, 0.75f),
+                start = Offset(bounds.left, bounds.top),
+                end = Offset(bounds.right, bounds.bottom),
+            ),
+        )
+    }
+}
+
+/**
+ * Рисует фигуру слоями: подложка, кромка, масса, объём, детали и ядро кромки.
  *
- * <p>Порядок важен: масса заливается поверх внутренней половины обводки, поэтому
- * кромка остаётся только снаружи контура — ровной и без стыков на плечах и лапах.
+ * <p>Масса заливается поверх внутренней половины широкой обводки, поэтому
+ * кромка остаётся снаружи контура; узкое яркое ядро идёт последним и садится
+ * прямо на ребро.
  */
 internal fun DrawScope.drawFigure(
     figure: Figure,
     base: Offset,
     scale: Float,
-    element: Element,
+    rim: Color,
+    mass: Color,
+    accent: Color,
     flash: Float,
     dead: Boolean,
     clock: Long,
 ) {
-    val rimColor = elementColor(element)
     val rimAlpha = if (dead) 0.18f else 1f
-    val rimWidth = (2.4f).coerceAtLeast(1.6f / scale) * 2f
-    val massColor = if (dead) {
-        lerp(elementMass(element), Palette.background, 0.72f)
-    } else {
-        elementMass(element)
-    }
-    val deep = lerp(massColor, Color.Black, 0.45f)
+    // Погибший не светлеет: он уходит в темноту, а не в фон комнаты.
+    val bodyMass = if (dead) lerp(mass, Palette.void, 0.55f) else mass
+    // Грань — едва светлее массы. Раньше детали рисовались темнее тела; на
+    // почти чёрной массе это давало невидимые линии, и фигура читалась полой.
+    // Сейчас грань выше массы, но ниже фона: она показывает изгиб, а не режет тело.
+    val facet = lerp(bodyMass, rim, if (dead) 0.05f else 0.10f)
     val gold = if (dead) Palette.gold.copy(alpha = 0.3f) else Palette.gold
+    // Толщина задаётся в экранных пикселях: фигура уже отмасштабирована, и
+    // локальные единицы давали обводку в 7 px — «раскраску», а не ребро света.
+    val px = 1f / scale
+    val stroke = 4.4f * px
+    val bounds = figure.bounds
 
     translate(base.x, base.y) {
         scale(scale, scale, pivot = Offset.Zero) {
             // Орбиты вихря идут позади массы: снаружи они видны, внутри — перекрыты.
-            if (figure.orbits && !dead) drawWispOrbits(rimColor, clock, sparks = false)
+            if (figure.orbits && !dead) drawWispOrbits(rim, clock, sparks = false, px = px)
 
             drawPath(
                 figure.outline,
-                Palette.background,
-                style = Stroke(width = rimWidth + 3f, join = StrokeJoin.Round),
+                Palette.void,
+                style = Stroke(width = stroke + 2.2f * px, join = StrokeJoin.Round),
             )
             drawPath(
                 figure.outline,
-                brush = rimBrush(rimColor, rimAlpha),
-                style = Stroke(width = rimWidth, join = StrokeJoin.Round),
+                brush = rimWideBrush(bounds, rim, rimAlpha),
+                style = Stroke(width = stroke, join = StrokeJoin.Round),
             )
             if (flash > 0f) {
                 drawPath(
                     figure.outline,
                     Color.White.copy(alpha = flash * 0.5f),
-                    style = Stroke(width = rimWidth * (1f + flash * 0.9f), join = StrokeJoin.Round),
+                    style = Stroke(width = stroke * (1f + flash), join = StrokeJoin.Round),
                 )
             }
-            drawPath(figure.outline, massColor)
+            drawPath(figure.outline, bodyMass)
+            drawVolume(figure.outline, bounds, bodyMass, rim)
 
-            figure.details.forEach { drawPath(it, deep.copy(alpha = 0.6f)) }
+            figure.details.forEach { drawPath(it, facet.copy(alpha = 0.28f)) }
+            figure.hollows.forEach { drawPath(it, Palette.void.copy(alpha = 0.85f)) }
             figure.seams.forEach { seam ->
                 // Пол на 1.6 px: на маленькой арене шов не должен исчезнуть в массе.
-                val width = seam.width.coerceAtLeast(1.6f / scale)
-                drawPath(seam.path, deep.copy(alpha = 0.85f), style = Stroke(width = width, cap = StrokeCap.Round))
+                val width = seam.width.coerceAtLeast(1.4f) * px
+                drawPath(seam.path, facet.copy(alpha = 0.20f), style = Stroke(width = width, cap = StrokeCap.Round))
             }
-            figure.accents.forEach { drawPath(it, rimColor.copy(alpha = if (dead) 0.25f else 0.95f)) }
+            figure.accents.forEach { drawPath(it, accent.copy(alpha = if (dead) 0.25f else 0.95f)) }
             figure.gold.forEach { drawPath(it, gold) }
 
-            if (figure.orbits && !dead) drawWispOrbits(rimColor, clock, sparks = true)
+            if (!dead) {
+                drawPath(
+                    figure.outline,
+                    brush = rimCoreBrush(bounds, rim, 1f),
+                    style = Stroke(width = stroke * 0.62f, join = StrokeJoin.Round),
+                )
+            }
+
+            if (figure.orbits && !dead) drawWispOrbits(rim, clock, sparks = true, px = px)
         }
     }
 }
@@ -424,15 +506,18 @@ internal fun DrawScope.drawFigure(
 /**
  * Орбиты и искры вихря. Рисуются двумя проходами: кольца — позади массы,
  * искры — поверх, иначе кольца режут фигуру поперёк и читаются как ремень.
+ *
+ * <p>`px` — размер экранного пикселя в локальных единицах: толщина колец
+ * задаётся на экране, иначе на большой арене они выходят толще кромки.
  */
-private fun DrawScope.drawWispOrbits(rim: Color, clock: Long, sparks: Boolean) {
+private fun DrawScope.drawWispOrbits(rim: Color, clock: Long, sparks: Boolean, px: Float) {
     if (sparks) {
         for (i in 0..2) {
             val a = clock / 640.0 + i * 2.1
             val r = 46f * (1.0f + 0.18f * i)
             drawCircle(
-                rim.copy(alpha = 0.38f),
-                3.6f,
+                rim.copy(alpha = 0.34f),
+                3.2f * px,
                 Offset((sin(a) * r).toFloat(), -74f + (cos(a) * r * 0.55f).toFloat()),
             )
         }
@@ -449,14 +534,14 @@ private fun DrawScope.drawWispOrbits(rim: Color, clock: Long, sparks: Boolean) {
         val span = 4.6f
         for (i in 0..steps) {
             val a = phase + span * i / steps
-            val px = cos(a) * rx
+            val px0 = cos(a) * rx
             val py = -74f + sin(a) * ry
-            if (i == 0) orbit.moveTo(px, py) else orbit.lineTo(px, py)
+            if (i == 0) orbit.moveTo(px0, py) else orbit.lineTo(px0, py)
         }
         drawPath(
             orbit,
-            rim.copy(alpha = 0.55f - 0.18f * ring),
-            style = Stroke(width = 2.2f - 0.5f * ring, cap = StrokeCap.Round),
+            rim.copy(alpha = 0.40f - 0.14f * ring),
+            style = Stroke(width = (1.3f - 0.3f * ring) * px, cap = StrokeCap.Round),
         )
     }
 }

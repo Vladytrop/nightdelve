@@ -41,6 +41,7 @@ fun main() = application {
             onDispose { bridge.stop() }
         }
 
+        val silhouettes = remember { System.getenv("NIGHTDELVE_SILHOUETTES") != null }
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
         var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
         var charms by remember { mutableStateOf(content.charms().take(Loadout.CHARM_SLOTS)) }
@@ -62,7 +63,9 @@ fun main() = application {
             ),
         ) {
             Box(Modifier.fillMaxSize().background(Palette.background)) {
-                when (val current = screen) {
+                if (silhouettes) {
+                    SilhouetteSheet()
+                } else when (val current = screen) {
                     Screen.Setup -> SetupScreen(
                         content = content,
                         selectedTechniques = techniques,

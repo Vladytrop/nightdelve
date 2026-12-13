@@ -19,6 +19,15 @@ object Palette {
 
     /** Подиум за фигурами: чуть светлее комнаты, чтобы кромка читалась. */
     val podium = Color(0xFF1B222B)
+
+    /** Сталь героя: холодная кромка, чтобы не сливаться с огненным врагом. */
+    val steel = Color(0xFFA9C3DA)
+
+    /**
+     * Основа массы фигуры — темнее комнаты. От фона это отличается в 2–3 раза
+     * по яркости: только так тело читается силуэтом, а не наклейкой.
+     */
+    val void = Color(0xFF040608)
 }
 
 fun elementColor(element: Element): Color = when (element) {
@@ -28,14 +37,19 @@ fun elementColor(element: Element): Color = when (element) {
 }
 
 /**
- * Тёмная масса фигуры: 28% цвета стихии поверх фона комнаты.
+ * Масса врага: почти чёрная основа с лёгким оттенком стихии.
  *
- * <p>Заливать фигуру чистым цветом нельзя — она превращается в пятно. Чистый
- * чёрный тоже нельзя: на почти чёрной арене фигура исчезает совсем. Поэтому масса
- * — тёмный оттенок стихии, а разделение с фоном делает кромка.
+ * <p>Считать массу от `background` нельзя: фон — светлый сланец, и 10 % цвета
+ * поверх него давали яркость выше комнаты. Тело сливалось с фоном, оставался
+ * один контур — «проволочный» рисунок вместо силуэта. Основой взята `void`,
+ * а стихия добавляется только в оттенок, не в яркость.
  */
 fun elementMass(element: Element): Color =
-    androidx.compose.ui.graphics.lerp(Palette.background, elementColor(element), 0.28f)
+    androidx.compose.ui.graphics.lerp(Palette.void, elementColor(element), 0.09f)
+
+/** Масса героя: та же темнота, но с холодным стальным оттенком. */
+fun heroMass(): Color =
+    androidx.compose.ui.graphics.lerp(Palette.void, Palette.steel, 0.05f)
 
 fun statusLabel(kind: String): String = when (kind) {
     "BURN" -> "горение"

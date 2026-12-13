@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,7 @@ import com.game.nightdelve.core.combat.Outcome
 import com.game.nightdelve.core.content.StatusKind
 import com.game.nightdelve.core.element.Element
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /** Что произошло на арене и когда — по времени кадров, в миллисекундах. */
@@ -91,7 +93,13 @@ fun BattleArena(
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Palette.surface),
+            .background(
+                Brush.verticalGradient(
+                    0f to Palette.background,
+                    0.55f to Palette.surface,
+                    1f to Palette.background,
+                ),
+            ),
     ) {
         Canvas(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
             val w = size.width
@@ -100,8 +108,11 @@ fun BattleArena(
 
             val groundY = h * 0.78f
             val scale = (h / 210f).coerceIn(0.9f, 2.6f)
-            val heroBase = Offset(w * 0.25f, groundY)
-            val enemyBase = Offset(w * 0.75f, groundY)
+            // Покачивание веса: в простое фигуры едва смещаются в противофазе,
+            // иначе арена выглядит паузой, а не боем.
+            val sway = sin(clock / 1050.0).toFloat() * 1.8f * scale
+            val heroBase = Offset(w * 0.25f + sway, groundY)
+            val enemyBase = Offset(w * 0.75f - sway, groundY)
 
             // Тряска арены на критическом попадании: короткий затухающий толчок.
             val shake = critShake(fx, clock) * scale
@@ -109,9 +120,24 @@ fun BattleArena(
             val shakeY = sin(clock / 9.0).toFloat() * shake * 0.6f
 
             translate(shakeX, shakeY) {
-                // Подиум: мягкое пятно света, на котором кромка фигур читается.
-                val podiumRadius = w * 0.62f
-                val podiumCenter = Offset(w / 2f, groundY - 40f * scale)
+                // Пол: полоса у ног светлее комнаты и гаснет к низу и к краям.
+                val floorY = groundY - 6f * scale
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.28f to Palette.surfaceRaised.copy(alpha = 0.40f),
+                        0.7f to Palette.surface.copy(alpha = 0.14f),
+                        1f to Color.Transparent,
+                        startY = floorY - 34f * scale,
+                        endY = h,
+                    ),
+                    topLeft = Offset(0f, floorY - 34f * scale),
+                    size = Size(w, h - floorY + 34f * scale),
+                )
+
+                // Пятно света на полу: кромка фигур читается только на нём.
+                val podiumRadius = w * 0.58f
+                val podiumCenter = Offset(w / 2f, groundY + 4f * scale)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -126,19 +152,16 @@ fun BattleArena(
                     center = podiumCenter,
                 )
 
-                // Земля и тени: тень уходит в сторону, противоположную свету.
-                drawLine(Palette.border, Offset(0f, groundY), Offset(w, groundY), 2f)
-                val shadowShift = -LIGHT.x * 7f * scale
-                drawOval(
-                    Palette.background.copy(alpha = 0.7f),
-                    topLeft = Offset(heroBase.x - 36f * scale + shadowShift, groundY - 6f * scale),
-                    size = Size(72f * scale, 11f * scale),
-                )
-                drawOval(
-                    Palette.background.copy(alpha = 0.7f),
-                    topLeft = Offset(enemyBase.x - 48f * scale + shadowShift, groundY - 6f * scale),
-                    size = Size(96f * scale, 11f * scale),
-                )
+                // Туман у пола: слой между полом и фигурами.
+                drawFloorFog(w, groundY, scale)
+
+                // Пыль в воздухе — позади фигур, чтобы не лезть на кромку.
+                drawAir(w, h, groundY, enemyElement, clock)
+
+                // Тени контакта: мягкий ореол и плотное ядро, сдвинутые против света.
+                val shadowShift = -LIGHT.x * 9f * scale
+                drawContactShadow(heroBase, 40f * scale, 10f * scale, shadowShift)
+                drawContactShadow(enemyBase, 56f * scale, 12f * scale, shadowShift)
 
                 val breathe = sin(clock / 720.0).toFloat() * 2.4f * scale
 
@@ -181,7 +204,9 @@ fun BattleArena(
                     figure = Figures.delver,
                     base = Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
                     scale = scale,
-                    element = heroElement,
+                    rim = Palette.steel,
+                    mass = heroMass(),
+                    accent = elementColor(heroElement),
                     flash = heroFlash,
                     dead = heroDead,
                     clock = clock,
@@ -190,11 +215,29 @@ fun BattleArena(
                     figure = Figures.enemy(enemyId),
                     base = Offset(enemyBase.x + enemyLunge, enemyBase.y + breathe * 0.8f + enemySink),
                     scale = scale,
-                    element = enemyElement,
+                    rim = elementColor(enemyElement),
+                    mass = elementMass(enemyElement),
+                    accent = elementColor(enemyElement),
                     flash = enemyFlash,
                     dead = enemyDead,
                     clock = clock,
                 )
+
+                // Дуга замаха: след оружия по ходу рывка. Гаснет к концу, поэтому
+                // не остаётся постоянной аркой над ареной.
+                val swing = ((sinceAction - 0.02f) / (LUNGE_SECONDS * 1.15f)).coerceIn(0f, 1f)
+                when (actorId) {
+                    heroId -> {
+                        val pivot = Offset(heroBase.x + heroLunge + 4f * scale, heroBase.y + breathe - 74f * scale)
+                        drawSwing(pivot, 52f * scale, -88f, 88f, swing, Palette.steel, scale)
+                        drawSwingSparks(pivot, 52f * scale, -88f, 88f, swing, Palette.steel, clock, scale)
+                    }
+                    enemyId -> {
+                        val pivot = Offset(enemyBase.x + enemyLunge - 4f * scale, enemyBase.y + breathe * 0.8f - 74f * scale)
+                        drawSwing(pivot, 66f * scale, 100f, 100f, swing, elementColor(enemyElement), scale)
+                        drawSwingSparks(pivot, 66f * scale, 100f, 100f, swing, elementColor(enemyElement), clock, scale)
+                    }
+                }
 
                 drawStatusSparks(
                     Offset(heroBase.x + heroLunge, heroBase.y + breathe + heroSink),
@@ -210,6 +253,9 @@ fun BattleArena(
                 drawGauge(heroBase.x + heroLunge, groundY + 12f * scale, gaugeWidth, heroGauge, elementColor(heroElement), scale)
                 drawGauge(enemyBase.x + enemyLunge, groundY + 12f * scale, gaugeWidth, enemyGauge, elementColor(enemyElement), scale)
             }
+
+            // Виньетка поверх сцены: края темнее центра, но не больше 45 %.
+            drawVignette(w, h)
         }
 
         Row(Modifier.fillMaxSize()) {
@@ -334,6 +380,193 @@ private fun DrawScope.drawGauge(
             topLeft = Offset(left + i * (tickW + gap), y),
             size = Size(tickW, h),
             cornerRadius = CornerRadius(h / 2),
+        )
+    }
+}
+
+/**
+ * Дуга замаха: широкий тусклый след и узкое горячее ядро. Углы в градусах от
+ * трёх часов по часовой — так же, как их считает `drawArc`.
+ */
+private fun DrawScope.drawSwing(
+    pivot: Offset,
+    radius: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    progress: Float,
+    color: Color,
+    scale: Float,
+) {
+    if (progress <= 0f || progress >= 1f) return
+    val fade = sin(progress * PI).toFloat()
+    val topLeft = Offset(pivot.x - radius, pivot.y - radius * 0.9f)
+    val size = Size(radius * 2f, radius * 1.8f)
+
+    // Широкий след — только намёк на движение: плотная полоса читается
+    // отдельным предметом (косой), а не следом клинка.
+    drawArc(
+        color = color.copy(alpha = 0.11f * fade),
+        startAngle = startDeg,
+        sweepAngle = sweepDeg,
+        useCenter = false,
+        topLeft = topLeft,
+        size = size,
+        style = Stroke(width = 5.5f * scale, cap = StrokeCap.Butt),
+    )
+    drawArc(
+        color = color.copy(alpha = 0.22f * fade),
+        startAngle = startDeg + sweepDeg * 0.12f,
+        sweepAngle = sweepDeg * 0.80f,
+        useCenter = false,
+        topLeft = topLeft,
+        size = size,
+        style = Stroke(width = 1.6f * scale, cap = StrokeCap.Round),
+    )
+    drawArc(
+        color = lerp(color, Color.White, 0.6f).copy(alpha = 0.55f * fade),
+        startAngle = startDeg + sweepDeg * 0.42f,
+        sweepAngle = sweepDeg * 0.50f,
+        useCenter = false,
+        topLeft = topLeft,
+        size = size,
+        style = Stroke(width = 1.1f * scale, cap = StrokeCap.Round),
+    )
+}
+
+/** Искры у ведущего края дуги: три точки, дрожащие от кадра к кадру. */
+private fun DrawScope.drawSwingSparks(
+    pivot: Offset,
+    radius: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    progress: Float,
+    color: Color,
+    clock: Long,
+    scale: Float,
+) {
+    if (progress <= 0f || progress >= 1f) return
+    val fade = sin(progress * PI).toFloat()
+    val angle = Math.toRadians((startDeg + sweepDeg * 0.82f).toDouble())
+    val tip = Offset(
+        pivot.x + cos(angle).toFloat() * radius,
+        pivot.y + sin(angle).toFloat() * radius * 0.9f,
+    )
+    for (i in 0 until 3) {
+        val jitter = sin(clock / 90.0 + i * 2.1).toFloat()
+        drawCircle(
+            color = lerp(color, Color.White, 0.5f).copy(alpha = 0.55f * fade),
+            radius = (1.1f + i * 0.35f) * scale,
+            center = Offset(
+                tip.x + jitter * 5f * scale,
+                tip.y + (i - 1) * 3.4f * scale + jitter * 2f * scale,
+            ),
+        )
+    }
+}
+
+/**
+ * Тень контакта: мягкий ореол ставит фигуру на пол, плотное ядро под ступнями
+ * не даёт ей «висеть». Смещение — против света.
+ */
+private fun DrawScope.drawContactShadow(base: Offset, rx: Float, ry: Float, shift: Float) {
+    val center = Offset(base.x + shift, base.y)
+    drawOval(
+        brush = Brush.radialGradient(
+            0f to Palette.background.copy(alpha = 0.80f),
+            0.55f to Palette.background.copy(alpha = 0.42f),
+            1f to Color.Transparent,
+            center = center,
+            radius = rx,
+        ),
+        topLeft = Offset(center.x - rx, center.y - ry),
+        size = Size(rx * 2f, ry * 2f),
+    )
+    drawOval(
+        brush = Brush.radialGradient(
+            0f to Palette.background.copy(alpha = 0.95f),
+            1f to Color.Transparent,
+            center = center,
+            radius = rx * 0.45f,
+        ),
+        topLeft = Offset(center.x - rx * 0.5f, center.y - ry * 0.55f),
+        size = Size(rx, ry * 1.1f),
+    )
+}
+
+/** Туман у пола: тонкая полоса, отделяющая пол от фигур. */
+private fun DrawScope.drawFloorFog(w: Float, groundY: Float, scale: Float) {
+    val top = groundY - 30f * scale
+    val bottom = groundY + 46f * scale
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color.Transparent,
+            0.5f to Palette.surface.copy(alpha = 0.26f),
+            1f to Color.Transparent,
+            startY = top,
+            endY = bottom,
+        ),
+        topLeft = Offset(0f, top),
+        size = Size(w, bottom - top),
+    )
+}
+
+/** Виньетка: края арены темнее центра, чтобы взгляд держался на фигурах. */
+private fun DrawScope.drawVignette(w: Float, h: Float) {
+    val radius = (if (w > h) w else h) * 0.72f
+    drawRect(
+        brush = Brush.radialGradient(
+            0.42f to Color.Transparent,
+            0.75f to Palette.background.copy(alpha = 0.22f),
+            1f to Palette.background.copy(alpha = 0.45f),
+            center = Offset(w / 2f, h * 0.5f),
+            radius = radius,
+        ),
+    )
+}
+
+/**
+ * Частицы воздуха: медленно плывут от `clock`, состояние не хранится. Вид
+ * зависит от стихии врага — угольки вверх, снежинки вниз, пыльца по кругу.
+ * Частиц мало и они тусклые: воздух даёт жизнь, но не спорит с фигурами.
+ */
+private fun DrawScope.drawAir(
+    w: Float,
+    h: Float,
+    groundY: Float,
+    element: Element,
+    clock: Long,
+) {
+    val count = 20
+    val color = elementColor(element)
+    for (i in 0 until count) {
+        val seed = i * 0.6180339f % 1f
+        val drift = (clock / 1000.0 + seed * 9.0).toFloat()
+        val baseX = ((seed * 7.3f) % 1f) * w
+        val span = h * 0.62f
+        val rise = (drift * (0.06f + seed * 0.05f)) % 1f
+        val y: Float
+        val x: Float
+        when (element) {
+            Element.FIRE -> {
+                y = groundY - 20f - rise * span
+                x = baseX + sin(drift * 1.7 + seed * 6.3).toFloat() * 9f
+            }
+            Element.WATER -> {
+                y = (h * 0.10f) + rise * span
+                x = baseX + sin(drift * 0.9 + seed * 5.1).toFloat() * 12f
+            }
+            Element.WIND -> {
+                y = (h * 0.16f) + rise * span
+                x = baseX + cos(drift * 1.2 + seed * 4.7).toFloat() * 16f
+            }
+        }
+        // К концу пути частица гаснет, чтобы не появлялась из ниоткуда.
+        val fade = (1f - rise) * if (element == Element.FIRE) 1f else 1f - rise * 0.4f
+        val radius = (1.1f + seed * 1.4f) * (1f + rise * 0.3f)
+        drawCircle(
+            color.copy(alpha = (0.10f + seed * 0.14f) * fade.coerceIn(0f, 1f)),
+            radius = radius,
+            center = Offset(x, y),
         )
     }
 }
