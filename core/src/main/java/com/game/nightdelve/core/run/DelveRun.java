@@ -9,6 +9,7 @@ import com.game.nightdelve.core.combat.Rng;
 import com.game.nightdelve.core.content.Charm;
 import com.game.nightdelve.core.content.ContentLibrary;
 import com.game.nightdelve.core.content.EnemyTemplate;
+import com.game.nightdelve.core.content.HeroPath;
 import com.game.nightdelve.core.content.Technique;
 import com.game.nightdelve.core.run.RewardCard.RewardKind;
 
@@ -51,14 +52,24 @@ public final class DelveRun {
         return content;
     }
 
-    /** Новый спуск: первый этаж, полный запас HP. */
+    /** Новый спуск с путём по умолчанию: первый этаж, полный запас HP. */
     public RunState start(long seed, Loadout loadout) {
-        return new RunState(seed, 1, maxHp(loadout), loadout, RunPhase.DELVING, List.of());
+        return start(seed, content.defaultPath(), loadout);
     }
 
-    /** Максимум HP для сборки: тот же расчёт, что у бойца в бою. */
-    public int maxHp(Loadout loadout) {
-        return Combatant.hero(content.hero(), loadout).maxHp();
+    /** Новый спуск выбранным путём: первый этаж, полный запас HP. */
+    public RunState start(long seed, HeroPath path, Loadout loadout) {
+        return new RunState(seed, path, 1, maxHp(path, loadout), loadout, RunPhase.DELVING, List.of());
+    }
+
+    /** Максимум HP сборки с выбранным путём: тот же расчёт, что у бойца в бою. */
+    public int maxHp(HeroPath path, Loadout loadout) {
+        return Combatant.hero(path.profile(), loadout).maxHp();
+    }
+
+    /** Максимум HP текущего спуска: путь уже в состоянии, отдельно его не носят. */
+    public int maxHp(RunState state) {
+        return maxHp(state.path(), state.loadout());
     }
 
     /** Противник текущего этажа. */
@@ -85,7 +96,7 @@ public final class DelveRun {
             throw new IllegalStateException("бой запрошен в фазе " + state.phase());
         }
         EnemyTemplate template = opponentOf(state);
-        Combatant hero = Combatant.hero(content.hero(), state.loadout(), state.hp());
+        Combatant hero = Combatant.hero(state.path().profile(), state.loadout(), state.hp());
         Combatant enemy = Combatant.enemy(template, content.techniquesOf(template));
 
         Rng battle = rngFor(state, 23);
@@ -97,8 +108,8 @@ public final class DelveRun {
         if (result.outcome() == Outcome.VICTORY) {
             next = state.floor() >= plan.totalFloors()
                     ? state.finish(RunPhase.VICTORIOUS, heroHp)
-                    : new RunState(state.seed(), state.floor(), heroHp, state.loadout(),
-                    RunPhase.REWARD, state.taken());
+                    : new RunState(state.seed(), state.path(), state.floor(), heroHp,
+                    state.loadout(), RunPhase.REWARD, state.taken());
         } else {
             next = state.finish(RunPhase.DEFEATED, heroHp);
         }
@@ -110,7 +121,7 @@ public final class DelveRun {
         if (state.phase() != RunPhase.REWARD) {
             throw new IllegalStateException("награда запрошена в фазе " + state.phase());
         }
-        int maxHp = maxHp(state.loadout());
+        int maxHp = maxHp(state);
         List<RewardCard> techniques = techniqueCards(state.loadout());
         List<RewardCard> charms = charmCards(state.loadout());
         if (techniques.isEmpty()) {
@@ -172,12 +183,12 @@ public final class DelveRun {
             case HEAL -> state.loadout();
         };
 
-        int maxHp = maxHp(loadout);
+        int maxHp = maxHp(state.path(), loadout);
         int hp = card.kind() == RewardKind.HEAL
                 ? Math.min(maxHp, state.hp() + maxHp * card.magnitude() / 100)
                 : Math.min(state.hp(), maxHp);
 
-        RunState withReward = new RunState(state.seed(), state.floor(), hp, loadout,
+        RunState withReward = new RunState(state.seed(), state.path(), state.floor(), hp, loadout,
                 state.phase(), state.taken()).withTaken(card, RunPhase.DELVING);
         return withReward.advance(state.floor() + 1, hp);
     }
@@ -189,8 +200,8 @@ public final class DelveRun {
             case DEFEATED -> state.floor() - 1;
             default -> state.floor() - 1;
         };
-        return new RunSummary(state.seed(), cleared, plan.totalFloors(), state.phase(),
-                state.hp(), maxHp(state.loadout()), state.loadout(), state.taken());
+        return new RunSummary(state.seed(), state.path(), cleared, plan.totalFloors(), state.phase(),
+                state.hp(), maxHp(state), state.loadout(), state.taken());
     }
 
     private RewardCard extra(List<RewardCard> techniques, List<RewardCard> charms, Set<String> used) {
@@ -270,8 +281,9 @@ public final class DelveRun {
     }
 
     /** Итог спуска: для экрана результата и для симулятора. */
-    public record RunSummary(long seed, int floorsCleared, int totalFloors, RunPhase phase,
-                             int hp, int maxHp, Loadout loadout, List<RewardCard> taken) {
+    public record RunSummary(long seed, HeroPath path, int floorsCleared, int totalFloors,
+                             RunPhase phase, int hp, int maxHp, Loadout loadout,
+                             List<RewardCard> taken) {
     }
 
     /** Бой этажа: новое состояние спуска и лента событий для проигрывания. */

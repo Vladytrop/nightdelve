@@ -7,6 +7,7 @@ import com.game.nightdelve.core.content.Charm;
 import com.game.nightdelve.core.content.ContentLibrary;
 import com.game.nightdelve.core.content.ContentLoader;
 import com.game.nightdelve.core.content.EnemyTemplate;
+import com.game.nightdelve.core.content.HeroProfile;
 import com.game.nightdelve.core.content.Technique;
 import com.game.nightdelve.core.element.Element;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CombatEngineTest {
 
     private static final ContentLibrary CONTENT = new ContentLoader().load();
-    private static final String HERO_ID = CONTENT.hero().id();
+    /**
+     * Боевые тесты не зависят от баланса путей: здесь фиксированный профиль,
+     * чтобы правка чисел контента не ломала проверки движка.
+     */
+    private static final HeroProfile TEST_HERO = new HeroProfile("delver", "Спускающийся", "",
+            Element.FIRE, 260, 38, 14, 100, 80, 8, 0, 5, 5, 0);
+    private static final String HERO_ID = TEST_HERO.id();
     private final CombatEngine engine = new CombatEngine();
 
     @Test
@@ -66,7 +73,7 @@ class CombatEngineTest {
         EnemyTemplate immortal = new EnemyTemplate("wall", "Стена", "не пробить",
                 Element.WATER, 100_000, 1, 400, 10, 10,
                 List.of("gale-cut"));
-        Combatant hero = Combatant.hero(CONTENT.hero(), loadout("ember-slash", "gale-cut",
+        Combatant hero = Combatant.hero(TEST_HERO, loadout("ember-slash", "gale-cut",
                 "bone-break", "frost-lance", "bloodthirst", "thick-hide", "keen-eye", "swift-step"));
         Combatant enemy = Combatant.enemy(immortal, CONTENT.techniquesOf(immortal));
 
@@ -84,7 +91,7 @@ class CombatEngineTest {
                 new Technique("rare2", "Редкий удар 2", "", Element.FIRE, 9, 90, 1, 0, null),
                 new Technique("rare3", "Редкий удар 3", "", Element.FIRE, 9, 90, 1, 0, null),
                 new Technique("rare4", "Редкий удар 4", "", Element.FIRE, 9, 90, 1, 0, null));
-        Combatant hero = Combatant.hero(CONTENT.hero(), Loadout.bare(fourRare));
+        Combatant hero = Combatant.hero(TEST_HERO, Loadout.bare(fourRare));
 
         EnemyTemplate slow = new EnemyTemplate("slow", "Стоячий", "", Element.WIND,
                 2000, 5, 1, 20, 50, List.of("gale-cut"));
@@ -99,7 +106,7 @@ class CombatEngineTest {
 
     @Test
     void fasterUnitActsMoreOftenButNotProportionally() {
-        Combatant fast = Combatant.hero(CONTENT.hero(),
+        Combatant fast = Combatant.hero(TEST_HERO,
                 loadout("gale-cut", "ember-slash", "frost-lance", "bone-break",
                         "swift-step", "thick-hide", "keen-eye", "steady-grip"));
         EnemyTemplate slowTemplate = new EnemyTemplate("slow", "Стоячий", "", Element.WIND,
@@ -125,7 +132,7 @@ class CombatEngineTest {
         Loadout loadout = loadout("bone-break", "gale-cut", "ember-slash", "frost-lance",
                 "bloodthirst", "thick-hide", "keen-eye", "swift-step");
         EnemyTemplate template = CONTENT.enemy("ash-crawler").orElseThrow();
-        Combatant hero = Combatant.hero(CONTENT.hero(), loadout);
+        Combatant hero = Combatant.hero(TEST_HERO, loadout);
         Combatant enemy = Combatant.enemy(template, CONTENT.techniquesOf(template));
 
         BattleResult result = engine.resolve(CombatState.start(4, hero, enemy, 3));
@@ -147,7 +154,7 @@ class CombatEngineTest {
                 "bloodthirst", "thick-hide", "keen-eye", "swift-step");
         EnemyTemplate template = new EnemyTemplate("dummy", "Болван", "", Element.WIND,
                 5000, 1, 1, 10, 10, List.of("gale-cut"));
-        Combatant hero = Combatant.hero(CONTENT.hero(), loadout);
+        Combatant hero = Combatant.hero(TEST_HERO, loadout);
         Combatant enemy = Combatant.enemy(template, CONTENT.techniquesOf(template));
 
         BattleResult result = engine.resolve(CombatState.start(4, hero, enemy, 60));
@@ -168,7 +175,7 @@ class CombatEngineTest {
         Loadout loadout = loadout("ember-slash", "gale-cut", "bone-break", "frost-lance",
                 "bloodthirst", "thick-hide", "keen-eye", "swift-step");
         EnemyTemplate template = CONTENT.enemy("ash-crawler").orElseThrow();
-        Combatant hero = Combatant.hero(CONTENT.hero(), loadout);
+        Combatant hero = Combatant.hero(TEST_HERO, loadout);
         Combatant enemy = Combatant.enemy(template, CONTENT.techniquesOf(template));
 
         var state = CombatState.start(9, hero, enemy);
@@ -202,7 +209,7 @@ class CombatEngineTest {
 
     private BattleResult fight(long seed, String enemyId, Loadout loadout) {
         EnemyTemplate template = CONTENT.enemy(enemyId).orElseThrow();
-        Combatant hero = Combatant.hero(CONTENT.hero(), loadout);
+        Combatant hero = Combatant.hero(TEST_HERO, loadout);
         Combatant enemy = Combatant.enemy(template, CONTENT.techniquesOf(template));
         BattleResult result = engine.resolve(CombatState.start(seed, hero, enemy, 200));
         BattleAnalysis.of(result.events(), HERO_ID);

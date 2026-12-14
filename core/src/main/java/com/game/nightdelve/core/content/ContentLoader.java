@@ -26,14 +26,14 @@ public final class ContentLoader {
     }
 
     public ContentLibrary load(ClassLoader classLoader) {
-        HeroProfile hero = readOne(classLoader, "hero.json", HeroProfile.class);
+        List<HeroPath> paths = readList(classLoader, "paths.json", HeroPath.class);
         List<Technique> techniques = readList(classLoader, "techniques.json", Technique.class);
         List<Charm> charms = readList(classLoader, "charms.json", Charm.class);
         List<EnemyTemplate> enemies = readList(classLoader, "enemies.json", EnemyTemplate.class);
         RunPlan plan = readOne(classLoader, "run.json", RunPlan.class);
 
         try {
-            return new ContentLibrary(hero, techniques, charms, enemies, plan);
+            return new ContentLibrary(paths, techniques, charms, enemies, plan);
         } catch (IllegalStateException e) {
             throw new IllegalStateException("контент не загрузился: " + e.getMessage(), e);
         }

@@ -190,7 +190,9 @@ internal fun BattleArena(
                 val enemyFlash = flashAlpha(fx, enemyId, clock)
 
                 // Спрайты: кадр берётся из атласа, поза не считается.
-                val heroSprite = sprites?.figure("hero")
+                // Под путь можно положить свой атлас hero-<path>; пока его нет —
+                // общая фигура героя, поэтому путь виден по ореолу и подписи.
+                val heroSprite = sprites?.figure(heroId) ?: sprites?.figure("hero")
                 val enemySprite = sprites?.figure(SpriteSet.keyOf(enemyId))
                 // Пиксель общий на обе фигуры: атласы сняты одной камерой, и
                 // разный масштаб дал бы на одном экране разный размер пикселя.

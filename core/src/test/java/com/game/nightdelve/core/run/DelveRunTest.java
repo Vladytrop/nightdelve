@@ -4,6 +4,7 @@ import com.game.nightdelve.core.combat.Loadout;
 import com.game.nightdelve.core.content.Charm;
 import com.game.nightdelve.core.content.ContentLibrary;
 import com.game.nightdelve.core.content.ContentLoader;
+import com.game.nightdelve.core.content.HeroPath;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -41,6 +42,49 @@ class DelveRunTest {
     }
 
     @Test
+    void hundredSeedsGiveSameRunForEveryPath() {
+        // SC-003: путь входит в состояние, поэтому у каждого пути свой повтор.
+        for (HeroPath path : CONTENT.paths()) {
+            Loadout loadout = new Loadout(CONTENT.startingTechniques(path), List.of());
+            for (long seed = 0; seed < 100; seed++) {
+                assertThat(play(seed, path, loadout, 4))
+                        .as("путь %s, seed %d должен повторяться", path.id(), seed)
+                        .isEqualTo(play(seed, path, loadout, 4));
+            }
+        }
+    }
+
+    @Test
+    void everyPathStartsFromItsOwnNumbersAndKit() {
+        for (HeroPath path : CONTENT.paths()) {
+            Loadout kit = new Loadout(CONTENT.startingTechniques(path), List.of());
+
+            RunState state = RUN.start(1, path, kit);
+
+            assertThat(state.path()).isEqualTo(path);
+            assertThat(state.hp())
+                    .as("старт пути %s", path.id())
+                    .isEqualTo(RUN.maxHp(path, kit));
+            assertThat(state.loadout().techniques().stream().map(t -> t.id()).toList())
+                    .as("набор пути %s", path.id())
+                    .containsExactlyElementsOf(path.startingTechniques());
+        }
+    }
+
+    @Test
+    void pathsDifferInNumbersElementsAndKits() {
+        assertThat(CONTENT.paths().stream().map(p -> p.element().name()).distinct().count())
+                .as("стихии путей")
+                .isGreaterThanOrEqualTo(3);
+        assertThat(CONTENT.paths().stream().map(HeroPath::maxHp).distinct().count())
+                .as("HP путей")
+                .isGreaterThan(1);
+        assertThat(CONTENT.paths().stream().map(HeroPath::startingTechniques).distinct().count())
+                .as("наборы путей не совпадают")
+                .isEqualTo(CONTENT.paths().size());
+    }
+
+    @Test
     void carriedHpAlwaysEqualsBattleRemainder() {
         // SC-004: HP на входе в следующий этаж — ровно остаток прошлого боя.
         Loadout loadout = startingLoadout();
@@ -61,7 +105,7 @@ class DelveRunTest {
                         .isEqualTo(left);
                 // Лечение внутри боя может поднять HP выше входа, но не выше запаса.
                 assertThat(fight.state().hp()).isNotNegative()
-                        .isLessThanOrEqualTo(RUN.maxHp(fight.state().loadout()));
+                        .isLessThanOrEqualTo(RUN.maxHp(fight.state()));
                 assertThat(beforeHp).isNotNegative();
                 state = fight.state();
                 checked++;
@@ -86,7 +130,7 @@ class DelveRunTest {
         Loadout loadout = startingLoadout();
         RunState state = RUN.start(5, loadout);
         int startHp = state.hp();
-        assertThat(startHp).isEqualTo(RUN.maxHp(loadout));
+        assertThat(startHp).isEqualTo(RUN.maxHp(state));
 
         DelveRun.Fight fight = RUN.fight(state);
         int leftAfterFight = fight.result().finalState().hero().orElseThrow().hp();
@@ -104,7 +148,7 @@ class DelveRunTest {
         assertThat(plan.isGuardianFloor(guardianFloor - 1)).isFalse();
 
         RunState state = RUN.start(3, startingLoadout());
-        RunState onGuardian = new RunState(state.seed(), guardianFloor, state.hp(),
+        RunState onGuardian = new RunState(state.seed(), state.path(), guardianFloor, state.hp(),
                 state.loadout(), RunPhase.DELVING, List.of());
         assertThat(RUN.opponentOf(onGuardian).id())
                 .isEqualTo(plan.tiers().get(0).guardianId());
@@ -147,14 +191,15 @@ class DelveRunTest {
         }
         RunState next = RUN.claim(afterFight, offer, index, 0);
 
-        assertThat(next.hp()).isLessThanOrEqualTo(RUN.maxHp(next.loadout()));
+        assertThat(next.hp()).isLessThanOrEqualTo(RUN.maxHp(next));
     }
 
     @Test
     void deathEndsTheRunAndSummaryCountsClearedFloors() {
         // Один HP против последнего стража: спуск кончается на этом же этаже.
-        RunState state = new RunState(2, CONTENT.plan().totalFloors(), 1,
-                startingLoadout(), RunPhase.DELVING, List.of());
+        Loadout loadout = startingLoadout();
+        RunState state = new RunState(2, CONTENT.defaultPath(), CONTENT.plan().totalFloors(), 1,
+                loadout, RunPhase.DELVING, List.of());
 
         RunState after = RUN.fight(state).state();
 
@@ -248,7 +293,7 @@ class DelveRunTest {
     }
 
     private int balancedCard(RewardOffer offer, RunState state) {
-        int maxHp = RUN.maxHp(state.loadout());
+        int maxHp = RUN.maxHp(state);
         boolean hurt = state.hp() * 100 < maxHp * 55;
         int heal = indexOf(offer, RewardCard.RewardKind.HEAL);
         int technique = indexOf(offer, RewardCard.RewardKind.TECHNIQUE);
@@ -277,7 +322,12 @@ class DelveRunTest {
     }
 
     /** Играет забег на несколько этажей, выбирая первую карту награды. */
-    private RunState play(long seed, Loadout loadout, int floors) {        RunState state = RUN.start(seed, loadout);
+    private RunState play(long seed, Loadout loadout, int floors) {
+        return play(seed, CONTENT.defaultPath(), loadout, floors);
+    }
+
+    private RunState play(long seed, HeroPath path, Loadout loadout, int floors) {
+        RunState state = RUN.start(seed, path, loadout);
         int guard = 0;
         while (state.active() && guard++ < floors * 3) {
             if (state.phase() == RunPhase.REWARD) {
@@ -297,8 +347,8 @@ class DelveRunTest {
     }
 
     private String opponentName(RunState state, int floor) {
-        RunState atFloor = new RunState(state.seed(), floor, state.hp(), state.loadout(),
-                RunPhase.DELVING, List.of());
+        RunState atFloor = new RunState(state.seed(), state.path(), floor, state.hp(),
+                state.loadout(), RunPhase.DELVING, List.of());
         return RUN.opponentOf(atFloor).name();
     }
 

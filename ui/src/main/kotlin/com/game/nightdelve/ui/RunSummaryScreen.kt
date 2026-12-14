@@ -20,7 +20,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.game.nightdelve.core.combat.BattleAnalysis
-import com.game.nightdelve.core.content.ContentLibrary
 import com.game.nightdelve.core.run.DelveRun
 import com.game.nightdelve.core.run.RunPhase
 
@@ -30,7 +29,6 @@ import com.game.nightdelve.core.run.RunPhase
  */
 @Composable
 fun RunSummaryScreen(
-    content: ContentLibrary,
     summary: DelveRun.RunSummary,
     lastFight: DelveRun.Fight?,
     onRestart: () -> Unit,
@@ -39,7 +37,7 @@ fun RunSummaryScreen(
     val won = summary.phase() == RunPhase.VICTORIOUS
     val titleColor = if (won) Palette.wind else Palette.danger
     val analysis = lastFight?.let {
-        BattleAnalysis.of(it.result().events(), content.hero().id())
+        BattleAnalysis.of(it.result().events(), summary.path().id())
     }
 
     Column(
@@ -55,6 +53,11 @@ fun RunSummaryScreen(
                 color = titleColor,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
+            )
+            Text(
+                "${summary.path().name()} · ${summary.path().role()}",
+                color = Palette.text,
+                fontSize = 14.sp,
             )
             Text(
                 "пройдено ${summary.floorsCleared()} из ${summary.totalFloors()} этажей · " +

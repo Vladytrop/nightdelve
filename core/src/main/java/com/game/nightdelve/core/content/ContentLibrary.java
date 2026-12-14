@@ -15,15 +15,23 @@ import java.util.Optional;
  */
 public final class ContentLibrary {
 
+    private final List<HeroPath> paths;
+    private final Map<String, HeroPath> pathsById;
     private final HeroProfile hero;
     private final Map<String, Technique> techniques;
     private final Map<String, Charm> charms;
     private final Map<String, EnemyTemplate> enemies;
     private final RunPlan plan;
 
-    ContentLibrary(HeroProfile hero, List<Technique> techniques, List<Charm> charms,
+    ContentLibrary(List<HeroPath> paths, List<Technique> techniques, List<Charm> charms,
                    List<EnemyTemplate> enemies, RunPlan plan) {
-        this.hero = hero;
+        if (paths == null || paths.isEmpty()) {
+            throw new IllegalStateException("в контенте нет ни одного пути героя");
+        }
+        this.paths = List.copyOf(paths);
+        this.pathsById = index(paths, HeroPath::id, "пути");
+        // Первый путь — путь по умолчанию: с ним идут старые замеры и бои без выбора.
+        this.hero = this.paths.get(0).profile();
         this.techniques = index(techniques, Technique::id, "техники");
         this.charms = index(charms, Charm::id, "амулеты");
         this.enemies = index(enemies, EnemyTemplate::id, "враги");
@@ -32,6 +40,14 @@ public final class ContentLibrary {
         }
         this.plan = plan;
 
+        for (HeroPath path : paths) {
+            for (String techniqueId : path.startingTechniques()) {
+                if (!this.techniques.containsKey(techniqueId)) {
+                    throw new IllegalStateException("путь " + path.id()
+                            + " ссылается на несуществующую технику " + techniqueId);
+                }
+            }
+        }
         for (EnemyTemplate enemy : enemies) {
             for (String techniqueId : enemy.techniqueIds()) {
                 if (!this.techniques.containsKey(techniqueId)) {
@@ -49,8 +65,32 @@ public final class ContentLibrary {
         validateTiers(plan);
     }
 
+    /**
+     * Путь по умолчанию (первый в контенте). Отдельный метод оставлен, чтобы
+     * старые вызовы не превращались в {@code paths().get(0)} по всему коду.
+     */
     public HeroProfile hero() {
         return hero;
+    }
+
+    /** Все пути в порядке из JSON; первый — путь по умолчанию. */
+    public List<HeroPath> paths() {
+        return paths;
+    }
+
+    public HeroPath defaultPath() {
+        return paths.get(0);
+    }
+
+    public Optional<HeroPath> path(String id) {
+        return Optional.ofNullable(pathsById.get(id));
+    }
+
+    /** Стартовый набор пути в порядке слотов. */
+    public List<Technique> startingTechniques(HeroPath path) {
+        return path.startingTechniques().stream()
+                .map(techniques::get)
+                .toList();
     }
 
     public List<Technique> techniques() {

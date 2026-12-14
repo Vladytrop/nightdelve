@@ -3,6 +3,7 @@ package com.game.nightdelve.ui
 import com.game.nightdelve.core.combat.CombatEvent
 import com.game.nightdelve.core.content.Charm
 import com.game.nightdelve.core.content.ContentLibrary
+import com.game.nightdelve.core.content.HeroPath
 import com.game.nightdelve.core.content.StatusKind
 import com.game.nightdelve.core.content.Technique
 import com.game.nightdelve.core.run.DelveRun
@@ -138,8 +139,8 @@ fun replay(
 /** Характеристики героя с учётом амулетов — до боя. */
 data class HeroStats(val maxHp: Int, val attack: Int, val defense: Int, val speed: Int)
 
-fun heroStats(content: ContentLibrary, techniques: List<Technique>, charms: List<Charm>): HeroStats {
-    val profile = content.hero()
+fun heroStats(path: HeroPath, charms: List<Charm>): HeroStats {
+    val profile = path.profile()
     val hpBonus = charms.filter { it.kind().name == "MAX_HP" }.sumOf { it.magnitude() }
     val speedBonus = charms.filter { it.kind().name == "SPEED" }.sumOf { it.magnitude() }
     return HeroStats(

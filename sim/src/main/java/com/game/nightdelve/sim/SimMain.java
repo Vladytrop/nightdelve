@@ -9,6 +9,7 @@ import com.game.nightdelve.core.content.Charm;
 import com.game.nightdelve.core.content.ContentLibrary;
 import com.game.nightdelve.core.content.ContentLoader;
 import com.game.nightdelve.core.content.EnemyTemplate;
+import com.game.nightdelve.core.content.HeroPath;
 import com.game.nightdelve.core.content.Technique;
 import com.game.nightdelve.core.run.DelveRun;
 import com.game.nightdelve.core.run.RewardCard;
@@ -56,10 +57,11 @@ public final class SimMain {
             runTrace(content, options);
             return;
         }
-        Loadout loadout = options.loadout(content);
+        HeroPath path = options.paths(content).get(0);
+        Loadout loadout = options.loadout(content, path);
 
-        System.out.printf("Nightdelve — симулятор, %d боёв, seed %d%n",
-                options.battles, options.seed);
+        System.out.printf("Nightdelve — симулятор, %d боёв, seed %d, путь %s (%s)%n",
+                options.battles, options.seed, path.name(), path.id());
         System.out.println("сборка: " + describe(loadout));
 
         Map<String, Integer> damageByTechnique = new LinkedHashMap<>();
@@ -76,7 +78,7 @@ public final class SimMain {
                     ? content.enemies().get(i % content.enemies().size())
                     : content.enemy(options.enemy).orElseThrow();
 
-            var hero = com.game.nightdelve.core.combat.Combatant.hero(content.hero(), loadout);
+            var hero = com.game.nightdelve.core.combat.Combatant.hero(path.profile(), loadout);
             var enemy = com.game.nightdelve.core.combat.Combatant.enemy(enemyTemplate,
                     content.techniquesOf(enemyTemplate));
             var result = ENGINE.resolve(CombatState.start(seed, hero, enemy));
@@ -92,7 +94,7 @@ public final class SimMain {
             }
             totalActions += result.actions();
 
-            BattleAnalysis analysis = BattleAnalysis.of(result.events(), content.hero().id());
+            BattleAnalysis analysis = BattleAnalysis.of(result.events(), path.id());
             analysis.damageByTechnique().forEach((id, damage) ->
                     damageByTechnique.merge(id, damage, Integer::sum));
             names.putAll(analysis.techniqueNames());
@@ -131,40 +133,98 @@ public final class SimMain {
      */
     private static void runRuns(ContentLibrary content, Options options) {
         DelveRun delve = new DelveRun(content.plan(), content);
-        Loadout start = options.loadout(content);
+        List<HeroPath> paths = options.paths(content);
+        int total = content.plan().totalFloors();
         int runs = Math.max(1, options.battles);
-        boolean sampledBuilds = options.builds > 1;
 
-        System.out.printf("Nightdelve — забег, %d прогонов, seed %d, политика %s%n",
-                runs, options.seed, options.policy);
+        if (paths.size() > 1) {
+            System.out.printf("Nightdelve — сравнение путей, %d прогонов на путь, seed %d, "
+                            + "политика %s%n", runs, options.seed, options.policy);
+            System.out.printf("этажей в спуске: %d%n%n", total);
+            List<PathStats> stats = new ArrayList<>();
+            for (HeroPath path : paths) {
+                stats.add(playPath(delve, content, path, options));
+            }
+            System.out.printf("%-26s %-14s %-10s %-8s%n", "путь", "глубина", "побед", "лимит");
+            for (PathStats s : stats) {
+                System.out.printf(Locale.ROOT, "%-26s %5.2f из %-4d %6.1f%%   %d%n",
+                        s.path().name(), s.averageDepth(), total, s.winPercent(), s.timeouts());
+            }
+            double min = stats.stream().mapToDouble(PathStats::averageDepth).min().orElse(0);
+            double max = stats.stream().mapToDouble(PathStats::averageDepth).max().orElse(0);
+            System.out.printf(Locale.ROOT,
+                    "разброс средней глубины: %.2f этажа (SC-002: не больше 2)%n", max - min);
+            return;
+        }
+
+        HeroPath path = paths.get(0);
+        boolean sampledBuilds = options.builds > 1;
+        System.out.printf("Nightdelve — забег, %d прогонов, seed %d, политика %s, путь %s (%s)%n",
+                runs, options.seed, options.policy, path.name(), path.id());
         if (sampledBuilds) {
             System.out.printf("стартовые сборки: %d случайных из контента%n", options.builds);
         } else {
-            System.out.println("стартовая сборка: " + describe(start));
+            System.out.println("стартовая сборка: " + describe(options.loadout(content, path)));
         }
-        System.out.printf("этажей в спуске: %d%n", content.plan().totalFloors());
+        System.out.printf("этажей в спуске: %d%n", total);
+
+        long started = System.nanoTime();
+        PathStats stats = playPath(delve, content, path, options);
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+
+        System.out.printf(Locale.ROOT, "средняя глубина: %.2f из %d%n",
+                stats.averageDepth(), total);
+        System.out.printf(Locale.ROOT, "побед (пройден весь спуск): %.1f%% (%d/%d)%n",
+                stats.winPercent(), stats.wins(), runs);
+        System.out.printf(Locale.ROOT, "боёв по лимиту действий: %d%n", stats.timeouts());
+        System.out.println("средний HP на входе в этаж:");
+        for (int floor = 1; floor <= total; floor++) {
+            if (stats.hpCount()[floor] == 0) {
+                continue;
+            }
+            System.out.printf(Locale.ROOT, "  этаж %2d: %5.1f  (боёв %d)%n",
+                    floor, (double) stats.hpSum()[floor] / stats.hpCount()[floor],
+                    stats.hpCount()[floor]);
+        }
+        System.out.println("распределение по пройденным этажам:");
+        for (int floor = 0; floor <= total; floor++) {
+            int count = stats.depth().getOrDefault(floor, 0);
+            if (count == 0) {
+                continue;
+            }
+            System.out.printf(Locale.ROOT, "  %2d этажей: %5d  %5.1f%%  %s%n",
+                    floor, count, 100.0 * count / runs, bar(100.0 * count / runs));
+        }
+        System.out.printf("время: %d мс%n", elapsedMs);
+    }
+
+    /** Один путь целиком: прогоны, награды и итог каждого спуска. */
+    private static PathStats playPath(DelveRun delve, ContentLibrary content, HeroPath path,
+                                      Options options) {
+        int runs = Math.max(1, options.battles);
+        int total = content.plan().totalFloors();
+        Loadout start = options.loadout(content, path);
+        boolean sampledBuilds = options.builds > 1;
 
         Map<Integer, Integer> depth = new TreeMap<>();
+        long[] hpSum = new long[total + 2];
+        int[] hpCount = new int[total + 2];
         int totalCleared = 0;
         int wins = 0;
         int timeouts = 0;
-        int total = content.plan().totalFloors();
-        long[] hpSum = new long[total + 2];
-        int[] hpCount = new int[total + 2];
 
-        long started = System.nanoTime();
         for (int i = 0; i < runs; i++) {
             long runSeed = options.seed + i;
             Loadout build = sampledBuilds
                     ? sampleLoadout(content.techniques(), content.charms(),
                     new Random(options.seed * 7919L + i))
                     : start;
-            RunState state = delve.start(runSeed, build);
+            RunState state = delve.start(runSeed, path, build);
             int guard = 0;
             while (state.active() && guard++ < 500) {
                 if (state.phase() == RunPhase.REWARD) {
                     RewardOffer offer = delve.offer(state);
-                    int card = chooseCard(offer, state, delve.maxHp(state.loadout()),
+                    int card = chooseCard(offer, state, delve.maxHp(state),
                             options.policy, runSeed);
                     int slot = chooseSlot(offer.cards().get(card), state);
                     state = delve.claim(state, offer, card, slot);
@@ -185,31 +245,20 @@ public final class SimMain {
                 wins++;
             }
         }
-        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+        return new PathStats(path, runs, totalCleared, wins, timeouts, depth, hpSum, hpCount);
+    }
 
-        System.out.printf(Locale.ROOT, "средняя глубина: %.2f из %d%n",
-                (double) totalCleared / runs, total);
-        System.out.printf(Locale.ROOT, "побед (пройден весь спуск): %.1f%% (%d/%d)%n",
-                100.0 * wins / runs, wins, runs);
-        System.out.printf(Locale.ROOT, "боёв по лимиту действий: %d%n", timeouts);
-        System.out.println("средний HP на входе в этаж:");
-        for (int floor = 1; floor <= total; floor++) {
-            if (hpCount[floor] == 0) {
-                continue;
-            }
-            System.out.printf(Locale.ROOT, "  этаж %2d: %5.1f  (боёв %d)%n",
-                    floor, (double) hpSum[floor] / hpCount[floor], hpCount[floor]);
+    /** Итог прогонов одного пути: глубина, победы и HP по этажам. */
+    private record PathStats(HeroPath path, int runs, int totalCleared, int wins, int timeouts,
+                             Map<Integer, Integer> depth, long[] hpSum, int[] hpCount) {
+
+        double averageDepth() {
+            return (double) totalCleared / runs;
         }
-        System.out.println("распределение по пройденным этажам:");
-        for (int floor = 0; floor <= total; floor++) {
-            int count = depth.getOrDefault(floor, 0);
-            if (count == 0) {
-                continue;
-            }
-            System.out.printf(Locale.ROOT, "  %2d этажей: %5d  %5.1f%%  %s%n",
-                    floor, count, 100.0 * count / runs, bar(100.0 * count / runs));
+
+        double winPercent() {
+            return 100.0 * wins / runs;
         }
-        System.out.printf("время: %d мс%n", elapsedMs);
     }
 
     /** Выбор карты награды по политике прогона. */
@@ -358,12 +407,13 @@ public final class SimMain {
 
     /** Один бой с полной лентой событий — для проверки чисел глазами. */
     private static void runTrace(ContentLibrary content, Options options) {
-        Loadout loadout = options.loadout(content);
+        HeroPath path = options.paths(content).get(0);
+        Loadout loadout = options.loadout(content, path);
         EnemyTemplate template = options.enemy == null
                 ? content.enemies().get(0)
                 : content.enemy(options.enemy).orElseThrow();
 
-        var hero = com.game.nightdelve.core.combat.Combatant.hero(content.hero(), loadout);
+        var hero = com.game.nightdelve.core.combat.Combatant.hero(path.profile(), loadout);
         var enemy = com.game.nightdelve.core.combat.Combatant.enemy(template,
                 content.techniquesOf(template));
         var result = ENGINE.resolve(CombatState.start(options.seed, hero, enemy));
@@ -412,7 +462,7 @@ public final class SimMain {
             }
         }
 
-        var analysis = BattleAnalysis.of(result.events(), content.hero().id());
+        var analysis = BattleAnalysis.of(result.events(), path.id());
         System.out.printf("урон героя: %d, получено: %d, базовых ударов: %d, "
                         + "критов: %d, блоков: %d%n",
                 analysis.damageDealt(), analysis.damageTaken(), analysis.fallbackAttacks(),
@@ -436,7 +486,7 @@ public final class SimMain {
 
     /** Аргументы командной строки. */
     private record Options(int battles, long seed, String enemy, boolean matrix, boolean trace,
-                           boolean run, String policy, int loadouts, int builds,
+                           boolean run, String policy, int loadouts, int builds, String path,
                            List<String> techniques, List<String> charms) {
 
         static Options parse(String[] args) {
@@ -449,6 +499,7 @@ public final class SimMain {
             String policy = "balanced";
             int loadouts = 60;
             int builds = 1;
+            String path = null;
             List<String> techniques = List.of();
             List<String> charms = List.of();
 
@@ -483,6 +534,10 @@ public final class SimMain {
                         loadouts = Integer.parseInt(require(key, value));
                         i++;
                     }
+                    case "--path" -> {
+                        path = require(key, value);
+                        i++;
+                    }
                     case "--techniques" -> {
                         techniques = List.of(require(key, value).split(","));
                         i++;
@@ -495,12 +550,24 @@ public final class SimMain {
                 }
             }
             return new Options(battles, seed, enemy, matrix, trace, run, policy, loadouts, builds,
-                    techniques, charms);
+                    path, techniques, charms);
         }
 
-        Loadout loadout(ContentLibrary content) {
+        /** Путь из аргумента, путь по умолчанию или все пути для {@code --path all}. */
+        List<HeroPath> paths(ContentLibrary content) {
+            if (path == null || path.isBlank()) {
+                return List.of(content.defaultPath());
+            }
+            if ("all".equals(path)) {
+                return content.paths();
+            }
+            return List.of(content.path(path)
+                    .orElseThrow(() -> new IllegalArgumentException("нет пути " + path)));
+        }
+
+        Loadout loadout(ContentLibrary content, HeroPath path) {
             List<Technique> picked = techniques.isEmpty()
-                    ? content.techniques().subList(0, Loadout.TECHNIQUE_SLOTS)
+                    ? content.startingTechniques(path)
                     : techniques.stream()
                             .map(id -> content.technique(id)
                                     .orElseThrow(() -> new IllegalArgumentException(

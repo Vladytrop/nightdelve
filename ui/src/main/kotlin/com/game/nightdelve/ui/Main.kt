@@ -20,6 +20,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.game.nightdelve.core.combat.Loadout
 import com.game.nightdelve.core.content.Charm
 import com.game.nightdelve.core.content.ContentLoader
+import com.game.nightdelve.core.content.HeroPath
 import com.game.nightdelve.core.content.Technique
 import com.game.nightdelve.core.run.DelveRun
 import com.game.nightdelve.core.run.RunPhase
@@ -61,12 +62,13 @@ fun main() = application {
             }
         }
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
-        var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
+        var path by remember { mutableStateOf(content.defaultPath()) }
+        var techniques by remember { mutableStateOf(content.startingTechniques(path)) }
         var charms by remember { mutableStateOf(content.charms().take(Loadout.CHARM_SLOTS)) }
         var seedText by remember { mutableStateOf("1") }
 
         fun startRun(seed: Long) {
-            screen = Screen.Delve(delve.start(seed, Loadout(techniques, charms)))
+            screen = Screen.Delve(delve.start(seed, path, Loadout(techniques, charms)))
         }
 
         // Бой кончился: победа ведёт к награде, смерть или финал — к итогу.
@@ -95,9 +97,17 @@ fun main() = application {
                 } else when (val current = screen) {
                     Screen.Setup -> SetupScreen(
                         content = content,
+                        paths = content.paths(),
+                        selectedPath = path,
                         selectedTechniques = techniques,
                         selectedCharms = charms,
                         seedText = seedText,
+                        onSelectPath = { chosen: HeroPath ->
+                            if (chosen.id() != path.id()) {
+                                path = chosen
+                                techniques = content.startingTechniques(chosen)
+                            }
+                        },
                         onToggleTechnique = { technique: Technique ->
                             techniques = if (techniques.any { it.id() == technique.id() }) {
                                 techniques.filterNot { it.id() == technique.id() }
@@ -154,7 +164,6 @@ fun main() = application {
                     )
 
                     is Screen.Summary -> RunSummaryScreen(
-                        content = content,
                         summary = delve.summary(current.state),
                         lastFight = current.lastFight,
                         // Новый спуск — другой seed: иначе игрок повторяет тот же забег.

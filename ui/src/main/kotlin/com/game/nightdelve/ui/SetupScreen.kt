@@ -27,21 +27,25 @@ import androidx.compose.ui.unit.sp
 import com.game.nightdelve.core.combat.Loadout
 import com.game.nightdelve.core.content.Charm
 import com.game.nightdelve.core.content.ContentLibrary
+import com.game.nightdelve.core.content.HeroPath
 import com.game.nightdelve.core.content.Technique
 
 @Composable
 fun SetupScreen(
     content: ContentLibrary,
+    paths: List<HeroPath>,
+    selectedPath: HeroPath,
     selectedTechniques: List<Technique>,
     selectedCharms: List<Charm>,
     seedText: String,
+    onSelectPath: (HeroPath) -> Unit,
     onToggleTechnique: (Technique) -> Unit,
     onToggleCharm: (Charm) -> Unit,
     onSeed: (String) -> Unit,
     onStart: () -> Unit,
 ) {
     val ready = selectedTechniques.size == Loadout.TECHNIQUE_SLOTS
-    val stats = heroStats(content, selectedTechniques, selectedCharms)
+    val stats = heroStats(selectedPath, selectedCharms)
 
     Column(
         Modifier
@@ -81,6 +85,24 @@ fun SetupScreen(
             }
         }
 
+        Column {
+            SectionTitle("Путь", "выбор роли")
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                paths.forEach { path ->
+                    PathCard(
+                        path = path,
+                        kit = content.startingTechniques(path).joinToString(" · ") { it.name() },
+                        chosen = path.id() == selectedPath.id(),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSelectPath(path) },
+                    )
+                }
+            }
+        }
+
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Panel(Modifier.weight(1f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -89,9 +111,12 @@ fun SetupScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(content.hero().name(), color = Palette.text, fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold)
-                        ElementChip(content.hero().element())
+                        Column {
+                            Text(selectedPath.name(), color = Palette.text, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text(selectedPath.role(), color = Palette.muted, fontSize = 11.sp)
+                        }
+                        ElementChip(selectedPath.element())
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatChip("HP", stats.maxHp.toString())
@@ -100,7 +125,7 @@ fun SetupScreen(
                         StatChip("скорость", stats.speed.toString())
                     }
                     Text(
-                        content.hero().description(),
+                        selectedPath.description(),
                         color = Palette.muted,
                         fontSize = 12.sp,
                     )
@@ -195,6 +220,47 @@ fun SetupScreen(
             color = Palette.muted,
             fontSize = 12.sp,
         )
+    }
+}
+
+@Composable
+private fun PathCard(
+    path: HeroPath,
+    kit: String,
+    chosen: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Panel(modifier.heightIn(min = 158.dp).clickable(onClick = onClick), selected = chosen) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ElementChip(path.element())
+                if (chosen) {
+                    Text("выбран", color = Palette.gold, fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace)
+                }
+            }
+            Text(
+                path.name(),
+                color = if (chosen) Palette.gold else Palette.text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(path.role(), color = Palette.muted, fontSize = 10.sp, lineHeight = 13.sp)
+            Text(
+                "HP ${path.maxHp()} · атака ${path.attack()} · защита ${path.defense()} · " +
+                    "скорость ${path.speed()}",
+                color = Palette.text,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(kit, color = Palette.muted, fontSize = 9.sp, lineHeight = 12.sp,
+                maxLines = 2, modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 

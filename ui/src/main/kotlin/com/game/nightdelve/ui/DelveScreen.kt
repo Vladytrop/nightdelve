@@ -42,7 +42,8 @@ fun DelveScreen(
     onLeave: () -> Unit,
 ) {
     val plan = delve.plan()
-    val maxHp = delve.maxHp(state.loadout())
+    val maxHp = delve.maxHp(state)
+    val path = state.path()
     val enemy = delve.opponentOf(state)
     val tier = plan.tierOf(state.floor())
     val tierNumber = plan.tierNumber(state.floor())
@@ -93,9 +94,12 @@ fun DelveScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Спускающийся", color = Palette.text, fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold)
-                        ElementChip(content.hero().element())
+                        Column {
+                            Text(path.name(), color = Palette.text, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold)
+                            Text(path.role(), color = Palette.muted, fontSize = 11.sp)
+                        }
+                        ElementChip(path.element())
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
