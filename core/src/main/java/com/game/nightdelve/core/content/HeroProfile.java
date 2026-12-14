@@ -1,9 +1,16 @@
 package com.game.nightdelve.core.content;
 
+import com.game.nightdelve.core.combat.Combatant.Edge;
 import com.game.nightdelve.core.element.Element;
 import java.util.Objects;
 
-/** Базовый профиль героя до применения амулетов. */
+/**
+ * Профиль героя до применения амулетов.
+ *
+ * <p>Поля крита, точности и блока необязательны в JSON: отсутствующее значение
+ * читается как ноль, то есть «без бонуса». Так старый контент остаётся
+ * валидным, а новые поля включаются по мере надобности.
+ */
 public record HeroProfile(
         String id,
         String name,
@@ -13,7 +20,12 @@ public record HeroProfile(
         int attack,
         int defense,
         int speed,
-        int basicAttackPower) {
+        int basicAttackPower,
+        int critRate,
+        int critDamage,
+        int accuracy,
+        int blockRate,
+        int critResistance) {
 
     public HeroProfile {
         if (id == null || id.isBlank()) {
@@ -29,6 +41,12 @@ public record HeroProfile(
         requirePositive(defense, "defense");
         requirePositive(speed, "speed");
         requirePositive(basicAttackPower, "basicAttackPower");
+        edge();
+    }
+
+    /** Боевые характеристики вне урона, собранные в одно значение. */
+    public Edge edge() {
+        return new Edge(critRate, critDamage, accuracy, blockRate, critResistance);
     }
 
     private static void requirePositive(int value, String field) {

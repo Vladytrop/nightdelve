@@ -26,5 +26,33 @@
     "description": "Ниже 40% HP урон растёт на 30%.",
     "kind": "LOW_HP_DAMAGE",
     "magnitude": 30
+  },
+  {
+    "id": "keen-eye",
+    "name": "Острый глаз",
+    "description": "Шанс крита выше на 12 процентных пунктов.",
+    "kind": "CRIT_RATE",
+    "magnitude": 12
+  },
+  {
+    "id": "heavy-hand",
+    "name": "Тяжёлая рука",
+    "description": "Крит бьёт сильнее: +40% к урону крита.",
+    "kind": "CRIT_DAMAGE",
+    "magnitude": 40
+  },
+  {
+    "id": "steady-grip",
+    "name": "Твёрдая хватка",
+    "description": "Точность выше на 15: враг реже блокирует и слабее.",
+    "kind": "ACCURACY",
+    "magnitude": 15
+  },
+  {
+    "id": "iron-guard",
+    "name": "Железный заслон",
+    "description": "Шанс блока выше на 12 процентных пунктов.",
+    "kind": "BLOCK_RATE",
+    "magnitude": 12
   }
 ]

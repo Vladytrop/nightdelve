@@ -3,9 +3,14 @@
   "name": "Спускающийся",
   "description": "Один против подземелья. Собери сборку до боя — дальше она работает сама.",
   "element": "FIRE",
-  "maxHp": 120,
-  "attack": 24,
-  "defense": 12,
+  "maxHp": 260,
+  "attack": 38,
+  "defense": 14,
   "speed": 100,
-  "basicAttackPower": 75
+  "basicAttackPower": 80,
+  "critRate": 8,
+  "critDamage": 0,
+  "accuracy": 5,
+  "blockRate": 5,
+  "critResistance": 0
 }

@@ -1,0 +1,26 @@
+{
+  "healPercent": 26,
+  "tiers": [
+    {
+      "id": "upper-galleries",
+      "name": "Верхние галереи",
+      "floorCount": 3,
+      "enemyIds": ["ash-crawler", "gale-wisp", "rust-sentry"],
+      "guardianId": "stair-warden"
+    },
+    {
+      "id": "drowned-drifts",
+      "name": "Затопленные штольни",
+      "floorCount": 3,
+      "enemyIds": ["frost-warden", "bog-lurker", "murk-hound"],
+      "guardianId": "deep-tide"
+    },
+    {
+      "id": "ashen-verge",
+      "name": "Пепельный предел",
+      "floorCount": 4,
+      "enemyIds": ["cinder-ghoul", "ember-herald", "slag-colossus"],
+      "guardianId": "ashheart"
+    }
+  ]
+}

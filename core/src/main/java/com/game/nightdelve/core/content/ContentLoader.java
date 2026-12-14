@@ -2,6 +2,7 @@ package com.game.nightdelve.core.content;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.type.CollectionType;
+import com.game.nightdelve.core.run.RunPlan;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,8 +12,8 @@ import java.util.List;
 /**
  * Загрузка контента из classpath ({@code content/*.json}).
  *
- * <p>Любая ошибка данных превращается в исключение до начала боя: игра не должна
- * узнать о битом JSON на середине первого хода.
+ * <p>Любая ошибка данных превращается в исключение на старте: игра не должна
+ * узнавать о битом JSON в середине боя.
  */
 public final class ContentLoader {
 
@@ -29,11 +30,12 @@ public final class ContentLoader {
         List<Technique> techniques = readList(classLoader, "techniques.json", Technique.class);
         List<Charm> charms = readList(classLoader, "charms.json", Charm.class);
         List<EnemyTemplate> enemies = readList(classLoader, "enemies.json", EnemyTemplate.class);
+        RunPlan plan = readOne(classLoader, "run.json", RunPlan.class);
 
         try {
-            return new ContentLibrary(hero, techniques, charms, enemies);
+            return new ContentLibrary(hero, techniques, charms, enemies, plan);
         } catch (IllegalStateException e) {
-            throw new IllegalStateException("контент не сходится: " + e.getMessage(), e);
+            throw new IllegalStateException("контент не загрузился: " + e.getMessage(), e);
         }
     }
 
@@ -57,7 +59,7 @@ public final class ContentLoader {
     private InputStream open(ClassLoader classLoader, String file) throws IOException {
         InputStream in = classLoader.getResourceAsStream(ROOT + file);
         if (in == null) {
-            throw new IOException("нет ресурса " + ROOT + file);
+            throw new IOException("нет файла " + ROOT + file);
         }
         return in;
     }

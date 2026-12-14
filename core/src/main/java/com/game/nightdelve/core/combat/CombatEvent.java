@@ -31,9 +31,17 @@ public sealed interface CombatEvent
                          Element element, boolean fallback) implements CombatEvent {
     }
 
-    /** Нанесён урон одним ударом. */
+    /**
+     * Урон нанесён.
+     *
+     * <p>{@code elementMultiplierPercent} и {@code armorPercent} — вклад стихии
+     * и брони в этот удар; {@code crit} и {@code blocked} взаимоисключающие,
+     * и UI показывает их прямо в ленте. Разбор боя не пересчитывает урон
+     * заново: он берёт готовые числа отсюда.
+     */
     record DamageDealt(String sourceId, String targetId, String techniqueId,
-                       int amount, int elementMultiplierPercent,
+                       int amount, int elementMultiplierPercent, int armorPercent,
+                       boolean crit, boolean blocked,
                        int targetHpAfter, int targetMaxHp) implements CombatEvent {
     }
 

@@ -1,6 +1,5 @@
 package com.game.nightdelve.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -22,8 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,16 +34,13 @@ fun SetupScreen(
     content: ContentLibrary,
     selectedTechniques: List<Technique>,
     selectedCharms: List<Charm>,
-    enemyId: String,
     seedText: String,
     onToggleTechnique: (Technique) -> Unit,
     onToggleCharm: (Charm) -> Unit,
-    onEnemy: (String) -> Unit,
     onSeed: (String) -> Unit,
     onStart: () -> Unit,
 ) {
-    val ready = selectedTechniques.size == Loadout.TECHNIQUE_SLOTS &&
-        selectedCharms.size == Loadout.CHARM_SLOTS
+    val ready = selectedTechniques.size == Loadout.TECHNIQUE_SLOTS
     val stats = heroStats(content, selectedTechniques, selectedCharms)
 
     Column(
@@ -65,8 +58,7 @@ fun SetupScreen(
             Column {
                 Text("NIGHTDELVE", color = Palette.gold, fontSize = 26.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-                Text("Сборка перед спуском", color = Palette.muted, fontSize = 13.sp)
-            }
+                Text("Сборка перед спуском", color = Palette.muted, fontSize = 13.sp)            }
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -84,7 +76,7 @@ fun SetupScreen(
                         contentColor = Palette.background,
                     ),
                 ) {
-                    Text(if (ready) "В бой" else "Заполни слоты", fontWeight = FontWeight.Bold)
+                    Text(if (ready) "Начать спуск" else "Заполни слоты", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -117,34 +109,28 @@ fun SetupScreen(
 
             Panel(Modifier.weight(1f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Противник", color = Palette.text, fontSize = 16.sp,
+                    Text("Спуск", color = Palette.text, fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${content.plan().totalFloors()} этажей в ${content.plan().tiers().size} ярусах. " +
+                            "Последний этаж яруса — страж.",
+                        color = Palette.muted,
+                        fontSize = 12.sp,
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        content.enemies().forEach { enemy ->
-                            val chosen = enemy.id() == enemyId
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (chosen) Palette.background else Color.Transparent)
-                                    .clickable { onEnemy(enemy.id()) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    ElementDot(enemy.element())
-                                    Text(
-                                        enemy.name(),
-                                        color = if (chosen) Palette.text else Palette.muted,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (chosen) FontWeight.SemiBold
-                                        else FontWeight.Normal,
-                                    )
-                                }
+                        content.plan().tiers().forEachIndexed { index, tier ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    "HP ${enemy.maxHp()} · атк ${enemy.attack()} · ск ${enemy.speed()}",
+                                    "Ярус ${index + 1} · ${tier.name()}",
+                                    color = Palette.text,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "${tier.floorCount()} этажей · страж: " +
+                                        content.enemy(tier.guardianId())
+                                            .map { it.name() }
+                                            .orElse("неизвестен"),
                                     color = Palette.muted,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -152,6 +138,12 @@ fun SetupScreen(
                             }
                         }
                     }
+                    Text(
+                        "HP переносится между этажами: раны не лечатся сами. " +
+                            "После каждого этажа — одна карта из трёх.",
+                        color = Palette.muted,
+                        fontSize = 11.sp,
+                    )
                 }
             }
         }
@@ -197,8 +189,9 @@ fun SetupScreen(
         }
 
         Text(
-            "Бой идёт сам: техники применяются по готовности, порядок зависит от скорости. " +
-                "Стихия техники против стихии врага решает больше, чем сила.",
+            "Бой идёт сам: техники применяются по кругу слотов, поэтому короткий " +
+                "кулдаун одного навыка не съедает ходы остальных. Стихия техники против " +
+                "стихии врага решает больше, чем сила.",
             color = Palette.muted,
             fontSize = 12.sp,
         )

@@ -18,18 +18,22 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.game.nightdelve.core.combat.Loadout
+import com.game.nightdelve.core.content.Charm
 import com.game.nightdelve.core.content.ContentLoader
 import com.game.nightdelve.core.content.Technique
-import com.game.nightdelve.core.content.Charm
+import com.game.nightdelve.core.run.DelveRun
+import com.game.nightdelve.core.run.RunPhase
 import com.game.nightdelve.ui.render.SpriteSet
 
 fun main() = application {
     val content = remember { ContentLoader().load() }
+    // Спуск создаётся один раз: план и контент в нём неизменны, меняется только состояние.
+    val delve = remember(content) { DelveRun(content.plan(), content) }
     val windowState = rememberWindowState(width = 1120.dp, height = 840.dp)
 
     Window(
         onCloseRequest = ::exitApplication,
-        title = "Nightdelve — сборка и автобой",
+        title = "Nightdelve — спуск",
         state = windowState,
     ) {
         val bridge = remember { DebugBridge(window) }
@@ -59,11 +63,20 @@ fun main() = application {
         var screen by remember { mutableStateOf<Screen>(Screen.Setup) }
         var techniques by remember { mutableStateOf(content.techniques().take(Loadout.TECHNIQUE_SLOTS)) }
         var charms by remember { mutableStateOf(content.charms().take(Loadout.CHARM_SLOTS)) }
-        var enemyId by remember { mutableStateOf(content.enemies().first().id()) }
         var seedText by remember { mutableStateOf("1") }
 
-        fun start(config: RunConfig) {
-            screen = Screen.Battle(config, runBattle(content, config))
+        fun startRun(seed: Long) {
+            screen = Screen.Delve(delve.start(seed, Loadout(techniques, charms)))
+        }
+
+        // Бой кончился: победа ведёт к награде, смерть или финал — к итогу.
+        fun afterFight(fight: DelveRun.Fight) {
+            val next = fight.state()
+            screen = if (next.phase() == RunPhase.REWARD) {
+                Screen.Reward(next, delve.offer(next))
+            } else {
+                Screen.Summary(next, fight)
+            }
         }
 
         MaterialTheme(
@@ -84,7 +97,6 @@ fun main() = application {
                         content = content,
                         selectedTechniques = techniques,
                         selectedCharms = charms,
-                        enemyId = enemyId,
                         seedText = seedText,
                         onToggleTechnique = { technique: Technique ->
                             techniques = if (techniques.any { it.id() == technique.id() }) {
@@ -104,32 +116,54 @@ fun main() = application {
                                 charms
                             }
                         },
-                        onEnemy = { enemyId = it },
                         onSeed = { seedText = it.filter { ch -> ch.isDigit() || ch == '-' } },
-                        onStart = {
-                            val config = RunConfig(
-                                loadout = Loadout(techniques, charms),
-                                enemyId = enemyId,
-                                seed = seedText.toLongOrNull() ?: 0L,
-                            )
-                            start(config)
-                        },
+                        onStart = { startRun(seedText.toLongOrNull() ?: 0L) },
                     )
+
+                    is Screen.Delve -> {
+                        val state = current.state
+                        DelveScreen(
+                            content = content,
+                            delve = delve,
+                            state = state,
+                            onFight = {
+                                val fight = delve.fight(state)
+                                screen = Screen.Battle(state, fight)
+                            },
+                            onLeave = { screen = Screen.Setup },
+                        )
+                    }
 
                     is Screen.Battle -> BattleScreen(
                         content = content,
-                        config = current.config,
-                        result = current.result,
-                        onDone = { screen = Screen.Result(current.config, current.result) },
+                        before = current.before,
+                        fight = current.fight,
+                        onDone = { afterFight(current.fight) },
                         sprites = sprites,
                     )
 
-                    is Screen.Result -> ResultScreen(
+                    is Screen.Reward -> RewardScreen(
                         content = content,
-                        config = current.config,
-                        result = current.result,
-                        onRetry = { start(current.config) },
-                        onBack = { screen = Screen.Setup },
+                        state = current.state,
+                        offer = current.offer,
+                        onClaim = { card: Int, slot: Int ->
+                            screen = Screen.Delve(
+                                delve.claim(current.state, current.offer, card, slot),
+                            )
+                        },
+                    )
+
+                    is Screen.Summary -> RunSummaryScreen(
+                        content = content,
+                        summary = delve.summary(current.state),
+                        lastFight = current.lastFight,
+                        // Новый спуск — другой seed: иначе игрок повторяет тот же забег.
+                        onRestart = {
+                            val next = (current.state.seed()) + 1L
+                            seedText = next.toString()
+                            startRun(next)
+                        },
+                        onSetup = { screen = Screen.Setup },
                     )
                 }
             }

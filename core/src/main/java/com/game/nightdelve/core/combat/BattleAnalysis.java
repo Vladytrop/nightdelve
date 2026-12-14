@@ -9,11 +9,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Разбор боя по ленте событий: что нанесло урон, где сборка промахнулась
- * по стихии, сколько ходов ушло на базовые удары.
+ * Разбор боя по ленте событий: что наносило урон, чем сборка промахнулась
+ * по защите, сколько ударов вышло критом, а сколько было заблокировано.
  *
- * <p>Считается отдельно от движка, поэтому разбор можно пересчитать для любого
- * сохранённого лога и покрыть собственными тестами.
+ * <p>Разбор не пересчитывает урон: все числа уже посчитаны в ленте. Иначе
+ * экран итога и движок разошлись бы в ту же минуту, когда поменяется формула.
  */
 public record BattleAnalysis(
         Map<String, Integer> damageByTechnique,
@@ -23,6 +23,8 @@ public record BattleAnalysis(
         int wastedHeals,
         int advantageHits,
         int disadvantageHits,
+        int critHits,
+        int blockedHits,
         int damageDealt,
         int damageTaken) {
 
@@ -37,6 +39,8 @@ public record BattleAnalysis(
         int wastedHeals = 0;
         int advantage = 0;
         int disadvantage = 0;
+        int crits = 0;
+        int blocked = 0;
         int dealt = 0;
         int taken = 0;
 
@@ -51,11 +55,18 @@ public record BattleAnalysis(
                 case DamageDealt hit -> {
                     boolean byHero = hit.sourceId().equals(heroId);
                     if (byHero) {
-                        // Разбор отвечает на вопрос «почему я проиграл», поэтому
-                        // урон врага в разбивку по техникам не попадает.
+                        // Урон в разборе подписан названием техники, поэтому
+                        // имя кладём и здесь: обычный удар не имеет события
+                        // TechniqueUsed с человеческим названием.
                         names.putIfAbsent(hit.techniqueId(), hit.techniqueId());
                         damage.merge(hit.techniqueId(), hit.amount(), Integer::sum);
                         dealt += hit.amount();
+                        if (hit.crit()) {
+                            crits++;
+                        }
+                        if (hit.blocked()) {
+                            blocked++;
+                        }
                         if (hit.elementMultiplierPercent() == ADVANTAGE) {
                             advantage++;
                         } else if (hit.elementMultiplierPercent() == DISADVANTAGE) {
@@ -78,10 +89,10 @@ public record BattleAnalysis(
 
         return new BattleAnalysis(java.util.Collections.unmodifiableMap(damage),
                 java.util.Collections.unmodifiableMap(names), actions, fallback,
-                wastedHeals, advantage, disadvantage, dealt, taken);
+                wastedHeals, advantage, disadvantage, crits, blocked, dealt, taken);
     }
 
-    /** Доля урона техники в общем нанесённом уроне, в процентах. */
+    /** Доля урона техники в общем уроне героя, в процентах. */
     public int sharePercent(String techniqueId) {
         if (damageDealt <= 0) {
             return 0;

@@ -86,5 +86,49 @@
     "hits": 1,
     "healPercent": 0,
     "status": null
+  },
+  {
+    "id": "vein-piercer",
+    "name": "Жильной прокол",
+    "description": "Точечный удар в щель брони. Дешёвый по кулдауну.",
+    "element": "WIND",
+    "cooldownTurns": 2,
+    "damagePercent": 115,
+    "hits": 1,
+    "healPercent": 0,
+    "status": null
+  },
+  {
+    "id": "grave-bloom",
+    "name": "Могильный цвет",
+    "description": "Медленное, но щедрое лечение. Работает, когда бой затянут.",
+    "element": "WATER",
+    "cooldownTurns": 6,
+    "damagePercent": 0,
+    "hits": 1,
+    "healPercent": 26,
+    "status": null
+  },
+  {
+    "id": "stone-skin",
+    "name": "Каменная кожа",
+    "description": "Плотный щит на три хода. Покупает время до следующего лечения.",
+    "element": "WIND",
+    "cooldownTurns": 5,
+    "damagePercent": 0,
+    "hits": 1,
+    "healPercent": 0,
+    "status": { "kind": "SHIELD", "turns": 3, "magnitude": 45 }
+  },
+  {
+    "id": "last-candle",
+    "name": "Последняя свеча",
+    "description": "Дорогой удар, который решает исход затянувшегося боя.",
+    "element": "FIRE",
+    "cooldownTurns": 4,
+    "damagePercent": 160,
+    "hits": 1,
+    "healPercent": 0,
+    "status": null
   }
 ]

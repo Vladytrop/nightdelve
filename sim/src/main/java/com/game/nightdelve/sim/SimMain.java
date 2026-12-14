@@ -10,19 +10,28 @@ import com.game.nightdelve.core.content.ContentLibrary;
 import com.game.nightdelve.core.content.ContentLoader;
 import com.game.nightdelve.core.content.EnemyTemplate;
 import com.game.nightdelve.core.content.Technique;
+import com.game.nightdelve.core.run.DelveRun;
+import com.game.nightdelve.core.run.RewardCard;
+import com.game.nightdelve.core.run.RewardOffer;
+import com.game.nightdelve.core.run.RunPhase;
+import com.game.nightdelve.core.run.RunState;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
 
 /**
  * Headless-прогон боёв: баланс проверяется числом, а не ощущением.
  *
  * <pre>
  * gradlew :sim:run --args="--battles 1000 --seed 1"
- * gradlew :sim:run --args="--battles 500 --enemy frost-warden --techniques ember-slash,gale-cut,bone-break,frost-lance --charms bloodthirst,thick-hide"
+ * gradlew :sim:run --args="--run --battles 500 --seed 1 --policy balanced"
+ * gradlew :sim:run --args="--matrix --battles 50 --loadouts 40 --seed 1"
+ * gradlew :sim:run --args="--trace --enemy ashheart --techniques ember-slash,gale-cut,bone-break,frost-lance --charms bloodthirst,thick-hide,keen-eye,swift-step"
  * </pre>
  */
 public final class SimMain {
@@ -35,6 +44,10 @@ public final class SimMain {
     public static void main(String[] args) {
         Options options = Options.parse(args);
         ContentLibrary content = new ContentLoader().load();
+        if (options.run) {
+            runRuns(content, options);
+            return;
+        }
         if (options.matrix) {
             runMatrix(content, options);
             return;
@@ -94,7 +107,7 @@ public final class SimMain {
 
         System.out.println("по врагам:");
         perEnemy.forEach((name, tally) -> System.out.printf(Locale.ROOT,
-                "  %-18s побед %5.1f%% (%d/%d)%n",
+                "  %-22s побед %5.1f%% (%d/%d)%n",
                 name, 100.0 * tally[1] / tally[0], tally[1], tally[0]));
 
         int totalDamage = damageByTechnique.values().stream().mapToInt(Integer::intValue).sum();
@@ -110,45 +123,191 @@ public final class SimMain {
     }
 
     /**
-     * Матрица баланса: все комбинации 4 техник и 2 амулетов против каждого врага.
-     * Показывает, сколько сборок реально играбельны, а не только одну эталонную.
+     * Забег целиком: сколько этажей проходит сборка и докуда доходит.
+     *
+     * <p>Политика выбора награды — единственное, что отличает прогоны друг от
+     * друга: {@code first} берёт первую карту, {@code random} — по seed,
+     * {@code balanced} лечится, когда больно, иначе берёт технику.
+     */
+    private static void runRuns(ContentLibrary content, Options options) {
+        DelveRun delve = new DelveRun(content.plan(), content);
+        Loadout start = options.loadout(content);
+        int runs = Math.max(1, options.battles);
+        boolean sampledBuilds = options.builds > 1;
+
+        System.out.printf("Nightdelve — забег, %d прогонов, seed %d, политика %s%n",
+                runs, options.seed, options.policy);
+        if (sampledBuilds) {
+            System.out.printf("стартовые сборки: %d случайных из контента%n", options.builds);
+        } else {
+            System.out.println("стартовая сборка: " + describe(start));
+        }
+        System.out.printf("этажей в спуске: %d%n", content.plan().totalFloors());
+
+        Map<Integer, Integer> depth = new TreeMap<>();
+        int totalCleared = 0;
+        int wins = 0;
+        int timeouts = 0;
+        int total = content.plan().totalFloors();
+        long[] hpSum = new long[total + 2];
+        int[] hpCount = new int[total + 2];
+
+        long started = System.nanoTime();
+        for (int i = 0; i < runs; i++) {
+            long runSeed = options.seed + i;
+            Loadout build = sampledBuilds
+                    ? sampleLoadout(content.techniques(), content.charms(),
+                    new Random(options.seed * 7919L + i))
+                    : start;
+            RunState state = delve.start(runSeed, build);
+            int guard = 0;
+            while (state.active() && guard++ < 500) {
+                if (state.phase() == RunPhase.REWARD) {
+                    RewardOffer offer = delve.offer(state);
+                    int card = chooseCard(offer, state, delve.maxHp(state.loadout()),
+                            options.policy, runSeed);
+                    int slot = chooseSlot(offer.cards().get(card), state);
+                    state = delve.claim(state, offer, card, slot);
+                } else {
+                    hpSum[state.floor()] += state.hp();
+                    hpCount[state.floor()]++;
+                    DelveRun.Fight fight = delve.fight(state);
+                    if (fight.result().outcome() == Outcome.DEFEAT_TIMEOUT) {
+                        timeouts++;
+                    }
+                    state = fight.state();
+                }
+            }
+            DelveRun.RunSummary summary = delve.summary(state);
+            depth.merge(summary.floorsCleared(), 1, Integer::sum);
+            totalCleared += summary.floorsCleared();
+            if (summary.phase() == RunPhase.VICTORIOUS) {
+                wins++;
+            }
+        }
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+
+        System.out.printf(Locale.ROOT, "средняя глубина: %.2f из %d%n",
+                (double) totalCleared / runs, total);
+        System.out.printf(Locale.ROOT, "побед (пройден весь спуск): %.1f%% (%d/%d)%n",
+                100.0 * wins / runs, wins, runs);
+        System.out.printf(Locale.ROOT, "боёв по лимиту действий: %d%n", timeouts);
+        System.out.println("средний HP на входе в этаж:");
+        for (int floor = 1; floor <= total; floor++) {
+            if (hpCount[floor] == 0) {
+                continue;
+            }
+            System.out.printf(Locale.ROOT, "  этаж %2d: %5.1f  (боёв %d)%n",
+                    floor, (double) hpSum[floor] / hpCount[floor], hpCount[floor]);
+        }
+        System.out.println("распределение по пройденным этажам:");
+        for (int floor = 0; floor <= total; floor++) {
+            int count = depth.getOrDefault(floor, 0);
+            if (count == 0) {
+                continue;
+            }
+            System.out.printf(Locale.ROOT, "  %2d этажей: %5d  %5.1f%%  %s%n",
+                    floor, count, 100.0 * count / runs, bar(100.0 * count / runs));
+        }
+        System.out.printf("время: %d мс%n", elapsedMs);
+    }
+
+    /** Выбор карты награды по политике прогона. */
+    private static int chooseCard(RewardOffer offer, RunState state, int maxHp,
+                                  String policy, long seed) {
+        List<RewardCard> cards = offer.cards();
+        if ("first".equals(policy)) {
+            return 0;
+        }
+        if ("random".equals(policy)) {
+            return Math.floorMod(seed * 31 + state.floor(), cards.size());
+        }
+        if ("support".equals(policy)) {
+            // Слабая сборка: техники не берём вообще, только пассивки и лечение.
+            for (int i = 0; i < cards.size(); i++) {
+                if (cards.get(i).kind() == RewardCard.RewardKind.CHARM) {
+                    return i;
+                }
+            }
+            for (int i = 0; i < cards.size(); i++) {
+                if (cards.get(i).kind() == RewardCard.RewardKind.HEAL) {
+                    return i;
+                }
+            }
+            return 0;
+        }
+        boolean hurt = state.hp() * 100 < maxHp * 55;
+        if (hurt) {
+            for (int i = 0; i < cards.size(); i++) {
+                if (cards.get(i).kind() == RewardCard.RewardKind.HEAL) {
+                    return i;
+                }
+            }
+        }
+        for (int i = 0; i < cards.size(); i++) {
+            if (cards.get(i).kind() == RewardCard.RewardKind.TECHNIQUE) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Слот для техники: самый слабый по грубой оценке. Так прогон не застревает
+     * на одной и той же первой технике и показывает потолок сборки.
+     */
+    private static int chooseSlot(RewardCard card, RunState state) {
+        if (card.kind() != RewardCard.RewardKind.TECHNIQUE) {
+            return 0;
+        }
+        int bestSlot = 0;
+        int bestValue = Integer.MAX_VALUE;
+        List<Technique> techniques = state.loadout().techniques();
+        for (int i = 0; i < techniques.size(); i++) {
+            Technique technique = techniques.get(i);
+            int value = technique.damagePercent() + technique.healPercent() * 2
+                    + (technique.status() == null ? 0 : 15);
+            if (value < bestValue) {
+                bestValue = value;
+                bestSlot = i;
+            }
+        }
+        return bestSlot;
+    }
+
+    /**
+     * Матрица баланса: выборка сборок 4+4 против врага. Полный перебор
+     * (12 choose 4 × 8 choose 4) слишком велик, поэтому сборки берутся
+     * детерминированной выборкой, а число прогонов задаётся аргументами.
      */
     private static void runMatrix(ContentLibrary content, Options options) {
         List<Technique> all = content.techniques();
         List<Charm> charms = content.charms();
         int runs = Math.max(1, options.battles);
+        int samples = Math.max(1, options.loadouts);
 
-        System.out.printf("Nightdelve — матрица баланса, %d прогонов на сборку, seed %d%n",
-                runs, options.seed);
+        System.out.printf("Nightdelve — матрица баланса, %d сборок × %d прогонов, seed %d%n",
+                samples, runs, options.seed);
 
-        for (EnemyTemplate enemyTemplate : options.enemy == null
+        List<EnemyTemplate> enemies = options.enemy == null
                 ? content.enemies()
-                : List.of(content.enemy(options.enemy).orElseThrow())) {
+                : List.of(content.enemy(options.enemy).orElseThrow());
 
+        for (EnemyTemplate enemyTemplate : enemies) {
+            Random random = new Random(options.seed * 131L + enemyTemplate.id().hashCode());
             List<Row> rows = new ArrayList<>();
-            for (int a = 0; a < all.size(); a++) {
-                for (int b = a + 1; b < all.size(); b++) {
-                    for (int c = b + 1; c < all.size(); c++) {
-                        for (int d = c + 1; d < all.size(); d++) {
-                            for (int x = 0; x < charms.size(); x++) {
-                                for (int y = x + 1; y < charms.size(); y++) {
-                                    Loadout loadout = new Loadout(
-                                            List.of(all.get(a), all.get(b), all.get(c), all.get(d)),
-                                            List.of(charms.get(x), charms.get(y)));
-                                    rows.add(new Row(loadout, winPercent(content, loadout,
-                                            enemyTemplate, options.seed, runs)));
-                                }
-                            }
-                        }
-                    }
-                }
+            for (int sample = 0; sample < samples; sample++) {
+                Loadout loadout = sampleLoadout(all, charms, random);
+                rows.add(new Row(loadout, winPercent(content, loadout,
+                        enemyTemplate, options.seed + sample * 1000L, runs)));
             }
 
             rows.sort(java.util.Comparator.comparingDouble(Row::winPercent));
             long viable = rows.stream().filter(r -> r.winPercent() >= 50.0).count();
             double median = rows.get(rows.size() / 2).winPercent();
 
-            System.out.printf("%n=== %s (%s)%n", enemyTemplate.name(), enemyTemplate.element());
+            System.out.printf("%n=== %s (%s) HP %d%n",
+                    enemyTemplate.name(), enemyTemplate.element(), enemyTemplate.maxHp());
             System.out.printf(Locale.ROOT,
                     "сборок: %d, играбельных (>=50%%): %d (%.0f%%), медиана %.0f%%, "
                             + "диапазон %.0f..%.0f%%%n",
@@ -164,6 +323,18 @@ public final class SimMain {
                     System.out.printf(Locale.ROOT, "  %5.0f%%  %s%n",
                             r.winPercent(), describe(r.loadout())));
         }
+    }
+
+    /** Четыре разные техники и четыре разных амулета из выборки. */
+    private static Loadout sampleLoadout(List<Technique> techniques, List<Charm> charms,
+                                         Random random) {
+        List<Technique> techPool = new ArrayList<>(techniques);
+        java.util.Collections.shuffle(techPool, random);
+        List<Charm> charmPool = new ArrayList<>(charms);
+        java.util.Collections.shuffle(charmPool, random);
+        return new Loadout(
+                techPool.subList(0, Loadout.TECHNIQUE_SLOTS),
+                charmPool.subList(0, Math.min(Loadout.CHARM_SLOTS, charmPool.size())));
     }
 
     private static double winPercent(ContentLibrary content, Loadout loadout,
@@ -198,10 +369,12 @@ public final class SimMain {
         var result = ENGINE.resolve(CombatState.start(options.seed, hero, enemy));
 
         System.out.printf("Nightdelve — трассировка, seed %d%n", options.seed);
-        System.out.printf("%s: HP %d, атака %d, защита %d, скорость %d%n",
-                hero.name(), hero.maxHp(), hero.attack(), hero.defense(), hero.speed());
-        System.out.printf("%s: HP %d, атака %d, защита %d, скорость %d%n",
-                enemy.name(), enemy.maxHp(), enemy.attack(), enemy.defense(), enemy.speed());
+        System.out.printf("%s: HP %d, атака %d, защита %d, скорость %d, крит %d%n",
+                hero.name(), hero.maxHp(), hero.attack(), hero.defense(), hero.speed(),
+                hero.critRate());
+        System.out.printf("%s: HP %d, атака %d, защита %d, скорость %d, крит %d%n",
+                enemy.name(), enemy.maxHp(), enemy.attack(), enemy.defense(), enemy.speed(),
+                enemy.critRate());
         System.out.println();
 
         for (var event : result.events()) {
@@ -212,8 +385,11 @@ public final class SimMain {
                         System.out.printf("   %s: %s%s%n", used.actorId(), used.techniqueName(),
                                 used.fallback() ? " (базовый удар)" : "");
                 case com.game.nightdelve.core.combat.CombatEvent.DamageDealt hit ->
-                        System.out.printf("      урон %d (x%.2f), у %s осталось %d/%d%n",
+                        System.out.printf("      урон %d (стихия x%.2f, броня %d%%)%s%s, "
+                                        + "у %s осталось %d/%d%n",
                                 hit.amount(), hit.elementMultiplierPercent() / 100.0,
+                                hit.armorPercent(),
+                                hit.crit() ? " КРИТ" : "", hit.blocked() ? " БЛОК" : "",
                                 hit.targetId(), hit.targetHpAfter(), hit.targetMaxHp());
                 case com.game.nightdelve.core.combat.CombatEvent.Healed healed ->
                         System.out.printf("      лечение %d, теперь %d/%d%n",
@@ -237,13 +413,22 @@ public final class SimMain {
         }
 
         var analysis = BattleAnalysis.of(result.events(), content.hero().id());
-        System.out.printf("урон героя: %d, получено: %d, базовых ударов: %d%n",
-                analysis.damageDealt(), analysis.damageTaken(), analysis.fallbackAttacks());
+        System.out.printf("урон героя: %d, получено: %d, базовых ударов: %d, "
+                        + "критов: %d, блоков: %d%n",
+                analysis.damageDealt(), analysis.damageTaken(), analysis.fallbackAttacks(),
+                analysis.critHits(), analysis.blockedHits());
         System.out.printf("по стихии: выгодных ударов %d, невыгодных %d%n",
                 analysis.advantageHits(), analysis.disadvantageHits());
     }
 
-    private static String describe(Loadout loadout) {        List<String> parts = new ArrayList<>();
+    /** Полоска для распределения — чтобы форма была видна без графика. */
+    private static String bar(double percent) {
+        int length = (int) Math.round(percent / 2.0);
+        return "#".repeat(Math.max(0, Math.min(50, length)));
+    }
+
+    private static String describe(Loadout loadout) {
+        List<String> parts = new ArrayList<>();
         loadout.techniques().forEach(t -> parts.add(t.name()));
         loadout.charms().forEach(c -> parts.add("амулет: " + c.name()));
         return String.join(", ", parts);
@@ -251,6 +436,7 @@ public final class SimMain {
 
     /** Аргументы командной строки. */
     private record Options(int battles, long seed, String enemy, boolean matrix, boolean trace,
+                           boolean run, String policy, int loadouts, int builds,
                            List<String> techniques, List<String> charms) {
 
         static Options parse(String[] args) {
@@ -259,6 +445,10 @@ public final class SimMain {
             String enemy = null;
             boolean matrix = false;
             boolean trace = false;
+            boolean run = false;
+            String policy = "balanced";
+            int loadouts = 60;
+            int builds = 1;
             List<String> techniques = List.of();
             List<String> charms = List.of();
 
@@ -280,6 +470,19 @@ public final class SimMain {
                     }
                     case "--matrix" -> matrix = true;
                     case "--trace" -> trace = true;
+                    case "--run" -> run = true;
+                    case "--policy" -> {
+                        policy = require(key, value);
+                        i++;
+                    }
+                    case "--builds" -> {
+                        builds = Integer.parseInt(require(key, value));
+                        i++;
+                    }
+                    case "--loadouts" -> {
+                        loadouts = Integer.parseInt(require(key, value));
+                        i++;
+                    }
                     case "--techniques" -> {
                         techniques = List.of(require(key, value).split(","));
                         i++;
@@ -291,7 +494,8 @@ public final class SimMain {
                     default -> throw new IllegalArgumentException("неизвестный аргумент: " + key);
                 }
             }
-            return new Options(battles, seed, enemy, matrix, trace, techniques, charms);
+            return new Options(battles, seed, enemy, matrix, trace, run, policy, loadouts, builds,
+                    techniques, charms);
         }
 
         Loadout loadout(ContentLibrary content) {

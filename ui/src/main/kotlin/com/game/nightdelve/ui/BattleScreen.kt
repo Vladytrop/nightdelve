@@ -1,8 +1,8 @@
 package com.game.nightdelve.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,37 +35,47 @@ import com.game.nightdelve.core.combat.CombatEngine
 import com.game.nightdelve.core.combat.CombatEvent
 import com.game.nightdelve.core.content.ContentLibrary
 import com.game.nightdelve.core.element.Element
+import com.game.nightdelve.core.run.DelveRun
+import com.game.nightdelve.core.run.RunState
 import com.game.nightdelve.ui.render.SpriteSet
 import kotlinx.coroutines.delay
 
+/**
+ * Бой одного этажа. Экран проигрывает готовую ленту событий и не считает
+ * ничего сам: HP, криты и блоки уже решены движком.
+ *
+ * <p>[before] нужен для двух вещей: остаток HP на входе (раны переносятся
+ * между этажами) и сборка в нижней полосе.
+ */
 @Composable
 internal fun BattleScreen(
     content: ContentLibrary,
-    config: RunConfig,
-    result: CombatEngine.BattleResult,
+    before: RunState,
+    fight: DelveRun.Fight,
     onDone: () -> Unit,
     sprites: SpriteSet? = null,
 ) {
+    val result = fight.result()
     val events = result.events()
-    var index by remember(result) { mutableStateOf(0) }
-    var speed by remember(result) { mutableStateOf(1) }
-    var clock by remember(result) { mutableStateOf(0L) }
-    val fx = remember(result) { mutableStateListOf<ArenaFx>() }
-    var fxKey by remember(result) { mutableStateOf(0L) }
-    var actorId by remember(result) { mutableStateOf<String?>(null) }
-    var actorAt by remember(result) { mutableStateOf(0L) }
-    var prevIndex by remember(result) { mutableStateOf(0) }
+    var index by remember(fight) { mutableStateOf(0) }
+    var speed by remember(fight) { mutableStateOf(1) }
+    var clock by remember(fight) { mutableStateOf(0L) }
+    val fx = remember(fight) { mutableStateListOf<ArenaFx>() }
+    var fxKey by remember(fight) { mutableStateOf(0L) }
+    var actorId by remember(fight) { mutableStateOf<String?>(null) }
+    var actorAt by remember(fight) { mutableStateOf(0L) }
+    var prevIndex by remember(fight) { mutableStateOf(0) }
     // Момент гибели по часам арены: от него считается клип падения.
-    var heroDeadAt by remember(result) { mutableStateOf(0L) }
-    var enemyDeadAt by remember(result) { mutableStateOf(0L) }
+    var heroDeadAt by remember(fight) { mutableStateOf(0L) }
+    var enemyDeadAt by remember(fight) { mutableStateOf(0L) }
 
-    val hero = remember(result) { result.finalState().hero().orElseThrow() }
-    val enemy = remember(result) { result.finalState().opponentOf(hero.id()).orElseThrow() }
+    val hero = remember(fight) { result.finalState().hero().orElseThrow() }
+    val enemy = remember(fight) { result.finalState().opponentOf(hero.id()).orElseThrow() }
     val names = mapOf(hero.id() to hero.name(), enemy.id() to enemy.name())
-    val startHp = mapOf(hero.id() to hero.maxHp(), enemy.id() to enemy.maxHp())
+    val startHp = mapOf(hero.id() to before.hp(), enemy.id() to enemy.maxHp())
 
     // Часы анимации: один кадровый цикл на весь экран.
-    LaunchedEffect(result) {
+    LaunchedEffect(fight) {
         while (true) {
             withFrameNanos { clock = it / 1_000_000L }
             val expired = fx.filter { clock - it.at > 1_200L }
@@ -75,14 +85,14 @@ internal fun BattleScreen(
         }
     }
 
-    LaunchedEffect(result, speed) {
+    LaunchedEffect(fight, speed) {
         while (index < events.size) {
             delay((360L / speed).coerceAtLeast(70L))
             index += 1
         }
     }
 
-    val frame = remember(events, index) { replay(events, index, startHp, names, startHp) }
+    val frame = remember(events, index) { replay(events, index, startHp, names) }
 
     val heroGauge by animateFloatAsState(
         targetValue = (frame.gauges[hero.id()] ?: 0) / CombatEngine.ACTION_GAUGE.toFloat(),
@@ -152,13 +162,14 @@ internal fun BattleScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Бой", color = Palette.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text("Этаж ${before.floor()}", color = Palette.text, fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "seed ${config.seed}",
+                    "seed ${before.seed()}",
                     color = Palette.muted,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
@@ -210,7 +221,7 @@ internal fun BattleScreen(
         UnitBar(
             name = hero.name(),
             element = hero.element(),
-            hp = frame.hp[hero.id()] ?: hero.maxHp(),
+            hp = frame.hp[hero.id()] ?: before.hp(),
             maxHp = hero.maxHp(),
             color = Palette.wind,
         )
@@ -221,7 +232,7 @@ internal fun BattleScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                config.loadout.techniques().forEach { technique ->
+                before.loadout().techniques().forEach { technique ->
                     val used = frame.lastTechniqueId == technique.id()
                     Box(
                         Modifier

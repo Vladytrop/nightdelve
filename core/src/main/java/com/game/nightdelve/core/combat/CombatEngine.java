@@ -12,22 +12,31 @@ import com.game.nightdelve.core.combat.CombatEvent.UnitDefeated;
 import com.game.nightdelve.core.content.Charm.CharmKind;
 import com.game.nightdelve.core.content.StatusKind;
 import com.game.nightdelve.core.content.Technique;
-import com.game.nightdelve.core.element.Element;
 
 import java.util.ArrayList;
-
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Движок автобоя. Один вызов {@link #step} — одно действие в бою, поэтому UI может
  * проигрывать события по одному, а симулятор — крутить цикл без задержек.
+ *
+ * <p>Порядок хода — таймлайн, а не раунды: у каждого юнита копится шкала со
+ * скоростью, растущей как корень из характеристики, и действует тот, кто
+ * накопил первым. Поэтому удвоение скорости даёт около +41% ходов, и шкала не
+ * превращается в «кто быстрее, тот выиграл».
+ *
+ * <p>В свой ход боец применяет <b>первую готовую технику по кругу слотов</b>:
+ * поиск начинается со слота, следующего за прошлым ходом, и идёт по кольцу.
+ * Простой «первый готовый сверху» голодал бы дальние слоты — техника с
+ * коротким кулдауном в начале списка всегда успевала бы раньше, и половина
+ * сборки не применялась бы вообще.
  */
 public final class CombatEngine {
 
     /** Шкала действий: юнит действует, накопив 10000. */
     public static final int ACTION_GAUGE = 10_000;
-
-    private static final int VARIANCE_PERCENT = 10;
 
     /** Одно действие боя: новое состояние и события этого действия. */
     public record Step(CombatState state, List<CombatEvent> events) {
@@ -53,7 +62,7 @@ public final class CombatEngine {
 
         Ctx ctx = new Ctx(state, events);
 
-        // 1. Ближайшее действие: считаем, кому раньше хватит тиков до 10000.
+        // 1. Ближайшее действие: считаем, кому раньше хватит тиков до шкалы.
         Combatant actor = null;
         long actorTicks = Long.MAX_VALUE;
         int actorSpeed = -1;
@@ -61,17 +70,17 @@ public final class CombatEngine {
             if (!unit.alive()) {
                 continue;
             }
-            int speed = unit.effectiveSpeed();
+            int points = unit.speedPoints();
             long need = Math.max(0, ACTION_GAUGE - unit.actionValue());
-            long ticks = need == 0 ? 0 : (need + speed - 1L) / speed;
+            long ticks = need == 0 ? 0 : (need + points - 1L) / points;
             boolean better = actor == null
                     || ticks < actorTicks
-                    || (ticks == actorTicks && speed > actorSpeed)
-                    || (ticks == actorTicks && speed == actorSpeed && unit.hero() && !actor.hero());
+                    || (ticks == actorTicks && points > actorSpeed)
+                    || (ticks == actorTicks && points == actorSpeed && unit.hero() && !actor.hero());
             if (better) {
                 actor = unit;
                 actorTicks = ticks;
-                actorSpeed = speed;
+                actorSpeed = points;
             }
         }
         if (actor == null) {
@@ -82,13 +91,13 @@ public final class CombatEngine {
         List<Combatant> advanced = new ArrayList<>();
         for (Combatant unit : ctx.state.combatants()) {
             advanced.add(unit.alive()
-                    ? unit.withActionValue(unit.actionValue() + (int) actorTicks * unit.effectiveSpeed())
+                    ? unit.withActionValue(unit.actionValue() + (int) actorTicks * unit.speedPoints())
                     : unit);
         }
         ctx.state = new CombatState(state.seed(), state.rng(), advanced, state.actions(),
                 state.actionLimit(), null);
         // Снимок шкал до списания: актёр окажется на 10000, остальные — ниже.
-        java.util.Map<String, Integer> gauges = new java.util.LinkedHashMap<>();
+        Map<String, Integer> gauges = new LinkedHashMap<>();
         for (Combatant unit : advanced) {
             if (unit.alive()) {
                 gauges.put(unit.id(), Math.min(ACTION_GAUGE, unit.actionValue()));
@@ -99,7 +108,7 @@ public final class CombatEngine {
         actor = ctx.unit(actorId);
         events.add(new TurnBegan(state.actions() + 1, actor.id(), actor.name(), gauges));
 
-        // 2. Горение в начале своего хода.
+        // 3. Горение в начале своего хода.
         int burn = actor.statusMagnitude(StatusKind.BURN);
         if (burn > 0) {
             Combatant burned = ctx.unit(actor.id()).withHp(actor.hp() - burn).addDamageTaken(burn);
@@ -107,22 +116,21 @@ public final class CombatEngine {
             events.add(new BurnTicked(actor.id(), burn, burned.hp()));
         }
 
-        // 3. Тик статусов и кулдаунов.
+        // 4. Тик статусов и кулдаунов: кулдаун считается в своих ходах бойца.
         ctx.replace(ctx.unit(actor.id()).tickStatuses().startTurnWithCooldowns());
 
         if (ctx.unit(actor.id()).hp() <= 0) {
             return finishAfterDeath(ctx, actor);
         }
 
-        // 4. Выбор и применение действия.
+        // 5. Применяем первую готовую технику, начиная со следующего слота по кругу.
         Combatant current = ctx.unit(actor.id());
         Combatant target = ctx.state.opponentOf(current.id()).orElseThrow();
-        Technique chosen = chooseTechnique(current, target);
+        Technique chosen = chooseTechnique(current, ctx.state.actions());
         applyTechnique(ctx, current, target, chosen);
 
-        // 5. Проверка смерти и счётчик действий.
-        CombatState afterAction = ctx.state.advanceAction();
-        ctx.state = afterAction;
+        // 6. Проверка смерти и счётчик действий.
+        ctx.state = ctx.state.advanceAction();
 
         Combatant heroAfter = ctx.state.hero().orElseThrow();
         if (heroAfter.hp() <= 0) {
@@ -147,59 +155,22 @@ public final class CombatEngine {
                 List.copyOf(log), state);
     }
 
-    /** Кто действует: максимальная шкала, затем скорость, затем герой. */
-    private Technique chooseTechnique(Combatant actor, Combatant target) {
-        Technique best = null;
-        int bestScore = 0;
-        for (Technique technique : actor.techniques()) {
-            if (!actor.isReady(technique)) {
-                continue;
-            }
-            int score = scoreTechnique(technique, actor, target);
-            if (score > bestScore) {
-                bestScore = score;
-                best = technique;
-            }
-        }
-        if (best == null) {
-            return fallbackAttack(actor);
-        }
-        return best;
-    }
-
     /**
-     * Оценка техники для ИИ. Лечение имеет смысл только при потере HP,
-     * статус — только если его ещё нет, урон — с поправкой на стихию.
+     * Готовая техника по кругу слотов. Стартовый слот сдвигается каждый ход,
+     * поэтому дальние слоты получают ход даже при коротком кулдауне первого.
+     * Если всё в кулдауне — базовый удар: он есть всегда и не занимает слот.
      */
-    private int scoreTechnique(Technique technique, Combatant actor, Combatant target) {
-        int score = 0;
-
-        if (technique.isDamaging()) {
-            int elementMultiplier = technique.element().multiplierPercentAgainst(target.element());
-            score += technique.damagePercent() * technique.hits() * elementMultiplier / 100;
-        }
-
-        if (technique.isHealing()) {
-            int missing = actor.maxHp() - actor.hp();
-            if (missing <= 0) {
-                if (!technique.isDamaging()) {
-                    return 0;
-                }
-            } else {
-                int amount = actor.maxHp() * technique.healPercent() / 100;
-                score += Math.min(missing, amount) * 3;
+    private Technique chooseTechnique(Combatant actor, int turn) {
+        List<Technique> techniques = actor.techniques();
+        int size = techniques.size();
+        int start = size == 0 ? 0 : Math.floorMod(turn, size);
+        for (int step = 0; step < size; step++) {
+            Technique technique = techniques.get((start + step) % size);
+            if (actor.isReady(technique)) {
+                return technique;
             }
         }
-
-        if (technique.status() != null) {
-            boolean already = actor.hasStatusFor(technique.status().kind());
-            if (already && !technique.isDamaging() && !technique.isHealing()) {
-                return 0;
-            }
-            score += technique.isDamaging() || technique.isHealing() ? 2 : 15;
-        }
-
-        return score;
+        return fallbackAttack(actor);
     }
 
     private Technique fallbackAttack(Combatant actor) {
@@ -212,29 +183,33 @@ public final class CombatEngine {
         ctx.events.add(new TechniqueUsed(actor.id(), technique.id(), technique.name(),
                 technique.element(), fallback));
 
-        Combatant workingActor = ctx.unit(actor.id());
         if (!fallback) {
-            workingActor = workingActor.putOnCooldown(technique);
-            ctx.replace(workingActor);
+            ctx.replace(ctx.unit(actor.id()).putOnCooldown(technique));
         }
 
-        // Урон по ударам: каждый удар считается отдельно, со своим разбросом.
+        // Урон по ударам: каждый удар считается отдельно, со своими бросками.
         for (int hit = 0; hit < technique.hits() && technique.isDamaging(); hit++) {
             Combatant source = ctx.unit(actor.id());
             Combatant victim = ctx.unit(target.id());
             if (victim.hp() <= 0) {
                 break;
             }
-            int multiplier = technique.element().multiplierPercentAgainst(victim.element());
-            Rng.Next roll = ctx.state.rng().nextInt(VARIANCE_PERCENT * 2 + 1);
-            ctx.state = ctx.state.withRng(new Rng(roll.state()));
+            int elementPercent = technique.element().multiplierPercentAgainst(victim.element());
 
-            int raw = computeDamage(source, victim, technique.damagePercent(), multiplier,
-                    90 + roll.asInt());
-            dealDamage(ctx, source, victim, technique.id(), raw, multiplier);
+            // Блок роллится раньше крита и отменяет его: поэтому два броска
+            // снимаются всегда, даже если блок случился.
+            Rng.Next blockRoll = ctx.state.rng().nextInt(100);
+            Rng.Next critRoll = new Rng(blockRoll.state()).nextInt(100);
+            ctx.state = ctx.state.withRng(new Rng(critRoll.state()));
+
+            DamageMath.Strike strike = DamageMath.strike(source, victim,
+                    technique.damagePercent(), elementPercent, source.ragePercent(),
+                    blockRoll.asInt(), critRoll.asInt());
+
+            dealDamage(ctx, source, victim, technique.id(), strike);
         }
 
-        // Лечение.
+        // Лечение: доля максимума, не выше запаса.
         if (technique.isHealing()) {
             Combatant healer = ctx.unit(actor.id());
             int amount = healer.maxHp() * technique.healPercent() / 100;
@@ -263,19 +238,9 @@ public final class CombatEngine {
         }
     }
 
-    private int computeDamage(Combatant source, Combatant target, int powerPercent,
-                              int elementMultiplier, int variancePercent) {
-        long damage = (long) source.attack() * powerPercent / 100;
-        damage = damage * elementMultiplier / 100;
-        damage = damage * (100 + source.ragePercent()) / 100;
-        damage = damage * 100 / (100 + target.defense());
-        damage = damage * variancePercent / 100;
-        return (int) Math.max(1, damage);
-    }
-
     private void dealDamage(Ctx ctx, Combatant source, Combatant victim, String techniqueId,
-                            int raw, int multiplier) {
-        Combatant.AbsorbResult absorbed = victim.absorb(raw);
+                            DamageMath.Strike strike) {
+        Combatant.AbsorbResult absorbed = victim.absorb(strike.amount());
         if (absorbed.absorbed() > 0) {
             ctx.replace(absorbed.target());
             ctx.events.add(new ShieldAbsorbed(victim.id(), absorbed.absorbed()));
@@ -298,7 +263,8 @@ public final class CombatEngine {
 
         ctx.replace(striker);
         ctx.replace(wounded);
-        ctx.events.add(new DamageDealt(source.id(), victim.id(), techniqueId, dealt, multiplier,
+        ctx.events.add(new DamageDealt(source.id(), victim.id(), techniqueId, dealt,
+                strike.elementPercent(), strike.armorPercent(), strike.crit(), strike.blocked(),
                 wounded.hp(), wounded.maxHp()));
 
         if (wounded.hp() <= 0) {

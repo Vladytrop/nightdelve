@@ -1,29 +1,22 @@
 package com.game.nightdelve.ui
 
 import com.game.nightdelve.core.combat.CombatEvent
-import com.game.nightdelve.core.combat.CombatEngine
-import com.game.nightdelve.core.combat.CombatState
-import com.game.nightdelve.core.combat.Loadout
-import com.game.nightdelve.core.combat.Outcome
 import com.game.nightdelve.core.content.Charm
 import com.game.nightdelve.core.content.ContentLibrary
-import com.game.nightdelve.core.content.EnemyTemplate
 import com.game.nightdelve.core.content.StatusKind
 import com.game.nightdelve.core.content.Technique
+import com.game.nightdelve.core.run.DelveRun
+import com.game.nightdelve.core.run.RewardOffer
+import com.game.nightdelve.core.run.RunState
 import java.util.Locale
 
-/** Что игрок выбрал до боя. */
-data class RunConfig(
-    val loadout: Loadout,
-    val enemyId: String,
-    val seed: Long,
-)
-
-/** Состояние экрана. */
+/** Состояние экрана. Забег — это несколько экранов одного спуска. */
 sealed interface Screen {
     data object Setup : Screen
-    data class Battle(val config: RunConfig, val result: CombatEngine.BattleResult) : Screen
-    data class Result(val config: RunConfig, val result: CombatEngine.BattleResult) : Screen
+    data class Delve(val state: RunState) : Screen
+    data class Battle(val before: RunState, val fight: DelveRun.Fight) : Screen
+    data class Reward(val state: RunState, val offer: RewardOffer) : Screen
+    data class Summary(val state: RunState, val lastFight: DelveRun.Fight?) : Screen
 }
 
 /** Кадр боя: HP, лента, статусы и последний действующий юнит. */
@@ -37,16 +30,6 @@ data class Frame(
     val finished: Boolean,
 )
 
-fun runBattle(content: ContentLibrary, config: RunConfig): CombatEngine.BattleResult {
-    val enemyTemplate = content.enemy(config.enemyId).orElseThrow()
-    val hero = com.game.nightdelve.core.combat.Combatant.hero(content.hero(), config.loadout)
-    val enemy = com.game.nightdelve.core.combat.Combatant.enemy(
-        enemyTemplate,
-        content.techniquesOf(enemyTemplate),
-    )
-    return CombatEngine().resolve(CombatState.start(config.seed, hero, enemy))
-}
-
 /**
  * Проигрывает ленту событий до позиции [upTo]. UI показывает ровно то, что
  * посчитал движок: HP и статусы берутся из событий, а не пересчитываются заново.
@@ -59,7 +42,6 @@ fun replay(
     upTo: Int,
     startHp: Map<String, Int>,
     names: Map<String, String>,
-    maxHp: Map<String, Int>,
 ): Frame {
     val hp = startHp.toMutableMap()
     val feed = ArrayList<String>()
@@ -98,7 +80,13 @@ fun replay(
             is CombatEvent.DamageDealt -> {
                 hp[event.targetId()] = event.targetHpAfter()
                 val multiplier = String.format(Locale.ROOT, "%.2f", event.elementMultiplierPercent() / 100.0)
-                feed += "  ${event.amount()} урона (×$multiplier)"
+                // Крит и блок взаимоисключающие: движок уже решил, что случилось.
+                val tag = when {
+                    event.crit() -> " · крит"
+                    event.blocked() -> " · блок"
+                    else -> ""
+                }
+                feed += "  ${event.amount()} урона (×$multiplier)$tag"
             }
             is CombatEvent.Healed -> {
                 hp[event.actorId()] = event.hpAfter()
@@ -161,7 +149,3 @@ fun heroStats(content: ContentLibrary, techniques: List<Technique>, charms: List
         speed = profile.speed() + profile.speed() * speedBonus / 100,
     )
 }
-
-fun outcomeColor(outcome: Outcome) = if (outcome.isVictory) Palette.wind else Palette.danger
-
-fun enemyOf(content: ContentLibrary, id: String): EnemyTemplate = content.enemy(id).orElseThrow()

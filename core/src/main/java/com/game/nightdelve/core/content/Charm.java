@@ -36,6 +36,18 @@ public record Charm(String id, String name, String description, CharmKind kind, 
         SPEED,
 
         /** Ярость: при HP ниже 40% урон растёт на {@code magnitude}%. */
-        LOW_HP_DAMAGE
+        LOW_HP_DAMAGE,
+
+        /** Шанс крита: плюс {@code magnitude} процентных пунктов. */
+        CRIT_RATE,
+
+        /** Сила крита: урон крита выше базовых +50% на {@code magnitude}%. */
+        CRIT_DAMAGE,
+
+        /** Точность: снижает шанс блока цели на {@code magnitude} процентных пунктов. */
+        ACCURACY,
+
+        /** Блок: шанс заблокировать удар выше на {@code magnitude} процентных пунктов. */
+        BLOCK_RATE
     }
 }

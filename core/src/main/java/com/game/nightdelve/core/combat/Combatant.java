@@ -18,6 +18,11 @@ import java.util.Optional;
 /**
  * Неизменяемый участник боя. Любое изменение возвращает новую копию — так
  * состояние боя остаётся значением, а не мешком мутируемых объектов.
+ *
+ * <p>Боевые характеристики вне урона (крит, точность, блок) собраны в
+ * {@link Edge}: их читает {@link DamageMath}, а не сам боец. Держать их рядом
+ * с HP в одном плоском списке полей значило бы тащить пять чисел через каждый
+ * {@code withHp}, где они не меняются.
  */
 public record Combatant(
         String id,
@@ -36,7 +41,8 @@ public record Combatant(
         List<ActiveStatus> statuses,
         int actionValue,
         int damageDealt,
-        int damageTaken) {
+        int damageTaken,
+        Edge edge) {
 
     /** Порог HP для амулета «Ярость». */
     private static final int LOW_HP_THRESHOLD_PERCENT = 40;
@@ -47,6 +53,7 @@ public record Combatant(
         }
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(element, "element");
+        Objects.requireNonNull(edge, "edge");
         techniques = List.copyOf(techniques);
         charms = List.copyOf(charms);
         cooldowns = Map.copyOf(cooldowns);
@@ -60,23 +67,40 @@ public record Combatant(
     }
 
     public static Combatant hero(HeroProfile profile, Loadout loadout) {
-        int maxHp = percentUp(profile.maxHp(), charmMagnitude(loadout.charms(), CharmKind.MAX_HP));
-        int speed = percentUp(profile.speed(), charmMagnitude(loadout.charms(), CharmKind.SPEED));
+        return hero(profile, loadout, profile.maxHp());
+    }
+
+    /** Герой с заданным остатком HP: так забег переносит раны между этажами. */
+    public static Combatant hero(HeroProfile profile, Loadout loadout, int startHp) {
+        List<Charm> charms = loadout.charms();
+        int maxHp = percentUp(profile.maxHp(), charmMagnitude(charms, CharmKind.MAX_HP));
+        int speed = percentUp(profile.speed(), charmMagnitude(charms, CharmKind.SPEED));
+        int hp = Math.max(1, Math.min(maxHp, startHp));
         return new Combatant(profile.id(), profile.name(), true, profile.element(),
-                maxHp, maxHp, profile.attack(), profile.defense(), speed,
-                profile.basicAttackPower(), loadout.techniques(), loadout.charms(),
-                Map.of(), List.of(), 0, 0, 0);
+                maxHp, hp, profile.attack(), profile.defense(), speed,
+                profile.basicAttackPower(), loadout.techniques(), charms,
+                Map.of(), List.of(), 0, 0, 0, edgeOf(profile.edge(), charms));
     }
 
     public static Combatant enemy(EnemyTemplate template, List<Technique> techniques) {
         return new Combatant(template.id(), template.name(), false, template.element(),
                 template.maxHp(), template.maxHp(), template.attack(), template.defense(),
                 template.speed(), template.basicAttackPower(), techniques, List.of(),
-                Map.of(), List.of(), 0, 0, 0);
+                Map.of(), List.of(), 0, 0, 0, template.edge());
     }
 
     public boolean alive() {
         return hp > 0;
+    }
+
+    /**
+     * Очки хода за один тик. Растут как корень из скорости, поэтому удвоение
+     * скорости даёт около +41% ходов, а не удвоение: шкала действий не
+     * превращается в «кто быстрее, тот и выиграл».
+     */
+    public int speedPoints() {
+        int speed = effectiveSpeed();
+        return (int) Math.max(1, Math.round(Math.sqrt((double) speed * 100.0)));
     }
 
     /** Скорость с учётом амулетов и замедления, но не ниже 10% базы. */
@@ -85,8 +109,28 @@ public record Combatant(
         return Math.max(1, slowed);
     }
 
+    public int critRate() {
+        return edge.critRate();
+    }
+
+    public int critDamage() {
+        return edge.critDamage();
+    }
+
+    public int accuracy() {
+        return edge.accuracy();
+    }
+
+    public int blockRate() {
+        return edge.blockRate();
+    }
+
+    public int critResistance() {
+        return edge.critResistance();
+    }
+
     public int charmMagnitude(CharmKind kind) {
-        return charms.stream().filter(c -> c.kind() == kind).mapToInt(Charm::magnitude).sum();
+        return charmMagnitude(charms, kind);
     }
 
     public boolean hasCharm(CharmKind kind) {
@@ -118,28 +162,22 @@ public record Combatant(
         int clamped = Math.max(0, Math.min(maxHp, newHp));
         return new Combatant(id, name, hero, element, maxHp, clamped, attack, defense, speed,
                 basicAttackPower, techniques, charms, cooldowns, statuses, actionValue,
-                damageDealt, damageTaken);
+                damageDealt, damageTaken, edge);
     }
 
     public Combatant withActionValue(int newValue) {
-        return new Combatant(id, name, hero, element, maxHp, hp, attack, defense, speed,
-                basicAttackPower, techniques, charms, cooldowns, statuses, newValue,
-                damageDealt, damageTaken);
+        return copy(hp, newValue, cooldowns, statuses, damageDealt, damageTaken);
     }
 
     public Combatant addDamageDealt(int amount) {
-        return new Combatant(id, name, hero, element, maxHp, hp, attack, defense, speed,
-                basicAttackPower, techniques, charms, cooldowns, statuses, actionValue,
-                damageDealt + amount, damageTaken);
+        return copy(hp, actionValue, cooldowns, statuses, damageDealt + amount, damageTaken);
     }
 
     public Combatant addDamageTaken(int amount) {
-        return new Combatant(id, name, hero, element, maxHp, hp, attack, defense, speed,
-                basicAttackPower, techniques, charms, cooldowns, statuses, actionValue,
-                damageDealt, damageTaken + amount);
+        return copy(hp, actionValue, cooldowns, statuses, damageDealt, damageTaken + amount);
     }
 
-    /** Ставит кулдаун всем использованным техникам и уменьшает остальные на один ход. */
+    /** Гасит по одному ходу всем кулдаунам: они считаются в своих ходах. */
     public Combatant startTurnWithCooldowns() {
         Map<String, Integer> next = new HashMap<>();
         cooldowns.forEach((key, value) -> {
@@ -157,9 +195,7 @@ public record Combatant(
     }
 
     public Combatant withCooldowns(Map<String, Integer> next) {
-        return new Combatant(id, name, hero, element, maxHp, hp, attack, defense, speed,
-                basicAttackPower, techniques, charms, next, statuses, actionValue,
-                damageDealt, damageTaken);
+        return copy(hp, actionValue, next, statuses, damageDealt, damageTaken);
     }
 
     /**
@@ -212,15 +248,31 @@ public record Combatant(
     }
 
     public Combatant withStatuses(List<ActiveStatus> next) {
-        return new Combatant(id, name, hero, element, maxHp, hp, attack, defense, speed,
-                basicAttackPower, techniques, charms, cooldowns, next, actionValue,
-                damageDealt, damageTaken);
+        return copy(hp, actionValue, cooldowns, next, damageDealt, damageTaken);
     }
 
     /** Множитель урона от амулета «Ярость». */
     public int ragePercent() {
         boolean low = (long) hp * 100 <= (long) maxHp * LOW_HP_THRESHOLD_PERCENT;
         return low ? charmMagnitude(CharmKind.LOW_HP_DAMAGE) : 0;
+    }
+
+    /** Единственное место, где собирается новая копия: меньше поводов ошибиться. */
+    private Combatant copy(int newHp, int newActionValue, Map<String, Integer> newCooldowns,
+                           List<ActiveStatus> newStatuses, int newDamageDealt,
+                           int newDamageTaken) {
+        return new Combatant(id, name, hero, element, maxHp, newHp, attack, defense, speed,
+                basicAttackPower, techniques, charms, newCooldowns, newStatuses,
+                newActionValue, newDamageDealt, newDamageTaken, edge);
+    }
+
+    private static Edge edgeOf(Edge base, List<Charm> charms) {
+        return new Edge(
+                base.critRate() + charmMagnitude(charms, CharmKind.CRIT_RATE),
+                base.critDamage() + charmMagnitude(charms, CharmKind.CRIT_DAMAGE),
+                base.accuracy() + charmMagnitude(charms, CharmKind.ACCURACY),
+                base.blockRate() + charmMagnitude(charms, CharmKind.BLOCK_RATE),
+                base.critResistance());
     }
 
     private static int percentUp(int value, int percent) {
@@ -237,5 +289,22 @@ public record Combatant(
 
     /** Результат поглощения урона щитом. */
     public record AbsorbResult(Combatant target, int damageRemaining, int absorbed) {
+    }
+
+    /**
+     * Боевые характеристики вне урона: крит, его сила, точность, блок и
+     * сопротивление криту. Все значения в процентах, ноль — «нет бонуса».
+     */
+    public record Edge(int critRate, int critDamage, int accuracy, int blockRate,
+                       int critResistance) {
+
+        public static final Edge NONE = new Edge(0, 0, 0, 0, 0);
+
+        public Edge {
+            if (critRate < 0 || critDamage < 0 || accuracy < 0 || blockRate < 0
+                    || critResistance < 0) {
+                throw new IllegalArgumentException("характеристики боя не могут быть отрицательными");
+            }
+        }
     }
 }
